@@ -7,3 +7,4 @@ build/
 *.log
 tsconfig.tsbuildinfo
 self-docs/
+.commandcode/

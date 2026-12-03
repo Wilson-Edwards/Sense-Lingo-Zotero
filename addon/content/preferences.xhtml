@@ -436,18 +436,6 @@
       ></html:span>
     </hbox>
 
-    <hbox align="center" class="sl-row">
-      <html:input type="checkbox" id="sl-prefetchFullPreprocess" />
-      <html:label
-        for="sl-prefetchFullPreprocess"
-        data-l10n-id="pref-prefetch-full"
-      ></html:label>
-      <html:span
-        class="sl-hint"
-        data-l10n-id="pref-prefetch-full-hint"
-      ></html:span>
-    </hbox>
-
     <hbox style="margin-top: 6px; gap: 6px">
       <html:button
         id="sl-cachePretranslate"
@@ -461,6 +449,19 @@
       id="sl-cacheStatus"
       class="sl-hint"
       style="margin-left: 0"
+    ></html:div>
+
+    <html:div class="sl-row">
+      <html:input type="checkbox" id="sl-prefetchFullPreprocess" />
+      <html:label
+        for="sl-prefetchFullPreprocess"
+        data-l10n-id="pref-prefetch-full"
+      ></html:label>
+    </html:div>
+    <html:div
+      class="sl-hint"
+      style="margin-left: 0"
+      data-l10n-id="pref-prefetch-full-hint"
     ></html:div>
 
     <label><html:h4 data-l10n-id="pref-head-preprocess-tasks"></html:h4></label>
