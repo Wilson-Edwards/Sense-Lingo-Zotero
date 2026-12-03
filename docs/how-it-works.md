@@ -271,10 +271,10 @@ sentenceKey = sha1(normalizeText(sentence))
 过滤候选（`prefetchLanguageFilter = system`）；也可明确选择不过滤、过滤含汉字候选或过滤
 拉丁字母候选。过滤同时作用于 token 和句子：只有全部 token 都属于待过滤语言时才整句跳过；
 只要存在其它语言 token 就保留句子，仅跳过句中匹配的 token。
-候选词再按 `prefetchBatchSize` 分块，用 `[[n]]` 标记的批量提示词一次翻多条，逐块写入同一个库：
+候选词再按 `prefetchBatchSize` 分块，用 `[[n]]` 标记的批量提示词一次翻多条，逐块写入同一个库。默认每词只采样最多 3 个代表句；开启「全量预处理」后会忽略语言过滤和该采样上限，翻译每个词在每个不同句子中的出现，因此请求量可能明显增加：
 
 ```text
-EPUB 分节 → splitSentences（与点击同源）→ 抽词/按频次排序/每词采样 ≤3 句
+EPUB 分节 → splitSentences（与点击同源）→ 抽词/按频次排序/每词采样 ≤3 句（全量模式不设上限）
           → chunkItems（条数 + 字符预算）
           → chatCompletion（非流式，max_tokens ≥ 120 × 条数）
           → parseBatchOutput 严格校验（索引 1..n、每块行数、音标行）

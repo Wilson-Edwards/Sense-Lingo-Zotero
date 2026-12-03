@@ -62,6 +62,7 @@ declare namespace _ZoteroTypes {
       prefetchBatchSize: number;
       prefetchMaxSentencesPerWord: number;
       prefetchLanguageFilter: string;
+      prefetchFullPreprocess: boolean;
       prefetchDelayMs: number;
       prefetchOnOpen: boolean;
     };

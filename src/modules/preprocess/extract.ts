@@ -26,6 +26,11 @@ export interface ExtractOptions {
   languageFilter?: PreprocessLanguageFilter;
   /** Zotero UI locale, used when `languageFilter` is `system`. */
   systemLocale?: string;
+  /**
+   * Translate every eligible word/sentence pair. Language filtering and the
+   * representative-sentence cap are deliberately ignored in this mode.
+   */
+  fullPreprocess?: boolean;
 }
 
 export interface ExtractedItem {
@@ -147,9 +152,10 @@ export function extractCandidates(
   sections: readonly PreprocessSection[],
   options: ExtractOptions,
 ): ExtractedItem[] {
-  const languageFilter = normalizePreprocessLanguageFilter(
-    options.languageFilter,
-  );
+  const fullPreprocess = options.fullPreprocess === true;
+  const languageFilter = fullPreprocess
+    ? "none"
+    : normalizePreprocessLanguageFilter(options.languageFilter);
   const stats = new Map<string, WordStat>();
   let sentenceOrder = 0;
 
@@ -213,7 +219,12 @@ export function extractCandidates(
       .sort(
         (a, b) => b[1].count - a[1].count || a[1].firstSeen - b[1].firstSeen,
       )
-      .slice(0, Math.max(1, options.maxSentencesPerWord));
+      .slice(
+        0,
+        fullPreprocess
+          ? undefined
+          : Math.max(1, options.maxSentencesPerWord),
+      );
     for (const [key, sentenceStat] of chosen) {
       items.push({
         word: stat.word,

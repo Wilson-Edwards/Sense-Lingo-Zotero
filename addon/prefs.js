@@ -65,6 +65,9 @@ pref("prefetchBatchSize", 12);
 pref("prefetchMaxSentencesPerWord", 3);
 // Follow the Zotero/computer language unless the user chooses an override.
 pref("prefetchLanguageFilter", "system");
+// Translate every eligible word in every distinct sentence. This can use many
+// more requests, so representative-sentence sampling stays the default.
+pref("prefetchFullPreprocess", false);
 pref("prefetchDelayMs", 200);
 // Off by default: opening a book must never spend money silently.
 pref("prefetchOnOpen", false);

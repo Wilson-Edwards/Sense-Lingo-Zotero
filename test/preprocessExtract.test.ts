@@ -180,6 +180,26 @@ describe("extractCandidates", () => {
     ).toBeGreaterThan(1);
   });
 
+  it("uses every distinct word and sentence pair in full preprocessing mode", () => {
+    const items = extractCandidates(
+      [
+        {
+          href: "OEBPS/bilingual.xhtml",
+          text:
+            "Alpha appears first. Alpha appears second. 中文内容也要翻译。",
+        },
+      ],
+      {
+        ...OPTIONS,
+        maxSentencesPerWord: 1,
+        languageFilter: "han",
+        fullPreprocess: true,
+      },
+    );
+    expect(items.filter((item) => item.wordKey === "alpha")).toHaveLength(2);
+    expect(items.map((item) => item.wordKey)).toContain("中文内容也要翻译");
+  });
+
   it("deduplicates the same word inside one sentence", () => {
     const items = extractCandidates(
       [

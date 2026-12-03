@@ -23,7 +23,11 @@ import {
   type CacheEntryInput,
 } from "../cache/db";
 import { promptHash } from "../cache/keys";
-import { getNumberPref, getStringPref } from "../../utils/prefs";
+import {
+  getBooleanPref,
+  getNumberPref,
+  getStringPref,
+} from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import { log, warn } from "../../utils/logger";
 import { readSettings, type PluginSettings } from "../translate";
@@ -409,6 +413,7 @@ class PreprocessJob {
       // better signal: it filters already-translated passages regardless of
       // the language Zotero itself happens to use.
       systemLocale: settings.targetLang,
+      fullPreprocess: getBooleanPref("prefetchFullPreprocess", false),
     });
     return candidates.map((candidate) => ({
       word: candidate.word,

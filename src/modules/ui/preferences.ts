@@ -144,6 +144,7 @@ const BOOL_KEYS = [
   "cacheSingleCandidateFallback",
   "autoCacheOnMiss",
   "prefetchOnOpen",
+  "prefetchFullPreprocess",
 ] as const satisfies readonly PrefKey[];
 
 /**
@@ -1278,6 +1279,8 @@ function updateDependentControls(win: Window): void {
     byId<HTMLInputElement>(win, "cacheEnabled")?.checked ?? true;
   const useContext = byId<HTMLInputElement>(win, "useContext")?.checked ?? true;
   const running = isJobRunning();
+  const fullPreprocess =
+    byId<HTMLInputElement>(win, "prefetchFullPreprocess")?.checked ?? false;
   for (const id of [
     "autoCacheOnMiss",
     "cacheStrictSentence",
@@ -1289,6 +1292,7 @@ function updateDependentControls(win: Window): void {
     "prefetchDelayMs",
     "prefetchMaxSentencesPerWord",
     "prefetchLanguageFilter",
+    "prefetchFullPreprocess",
     "prefetchApiKey",
     "prefetchApiKeyToggle",
     "prefetchApiKeyClear",
@@ -1303,6 +1307,15 @@ function updateDependentControls(win: Window): void {
     >(win, id);
     if (control) {
       control.disabled = !cacheEnabled;
+    }
+  }
+  for (const id of [
+    "prefetchMaxSentencesPerWord",
+    "prefetchLanguageFilter",
+  ]) {
+    const control = byId<HTMLInputElement | HTMLSelectElement>(win, id);
+    if (control) {
+      control.disabled = !cacheEnabled || fullPreprocess;
     }
   }
   if (cacheEnabled) {
