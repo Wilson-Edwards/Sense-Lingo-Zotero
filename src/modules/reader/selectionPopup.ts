@@ -39,6 +39,7 @@ import {
 } from "./popupStream";
 import { attachMultiClickSelectionToDoc } from "./multiClickSelection";
 import { EMBEDDED_TRANSLATION_SELECTOR } from "./embeddedTranslation";
+import { isEligibleWordSelection } from "./selectionEligibility";
 import { collectReaderDocuments } from "./readerText";
 import {
   readBestSelectionAnchor,
@@ -311,9 +312,17 @@ function onRenderTextSelectionPopup(event: SelectionPopupEvent): void {
     return;
   }
   const { text, anchor } = captureSelection(event, annotationText);
-  rememberSelection(doc, text, anchor);
   const itemID = event.reader?.itemID;
   attachShortcutToDoc(doc, itemID);
+  // Double-clicking beside a word often leaves only the punctuation selected.
+  // Such punctuation/symbol-only text has no translation value and is exactly
+  // what `translate()` later rejects (UNSUPPORTED_WORD_SELECTION). Ignore it
+  // quietly here — render no controls and skip auto-translation — so the popup
+  // never surfaces that error.
+  if (!isEligibleWordSelection(text, "")) {
+    return;
+  }
+  rememberSelection(doc, text, anchor);
 
   const fontSize = normalizePopupFontSize(
     getNumberPref("popupFontSize", POPUP_FONT_SIZE_DEFAULT),
