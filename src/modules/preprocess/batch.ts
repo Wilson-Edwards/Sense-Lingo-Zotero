@@ -23,6 +23,38 @@ export interface ChunkOptions {
   maxItems: number;
   /** Soft character budget of the whole user envelope. */
   maxChars: number;
+  /** Account for a sentence only once when it is shared in the envelope. */
+  sharedSentences?: boolean;
+}
+
+/** Keep the first-seen sentence order and the original order within a sentence. */
+export function groupItemsBySentence<T extends BatchItem>(
+  items: readonly T[],
+): T[] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groups.get(item.sentence);
+    if (group) group.push(item);
+    else groups.set(item.sentence, [item]);
+  }
+  return [...groups.values()].flat();
+}
+
+/** The built-in user template is the only one whose semantics we can rewrite. */
+export function canShareSentences(userTemplate: string): boolean {
+  return userTemplate === "Sentence: {sentence}\nSelected text: {text}";
+}
+
+/** Send each sentence once, with globally numbered words underneath it. */
+export function buildSentenceBatchUser(items: readonly BatchItem[]): string {
+  let previous: string | undefined;
+  const lines: string[] = [];
+  items.forEach((item, index) => {
+    if (item.sentence !== previous) lines.push(`Sentence: ${item.sentence}`);
+    lines.push(`[[${index + 1}]]`, `Selected text: ${item.word}`);
+    previous = item.sentence;
+  });
+  return lines.join("\n");
 }
 
 /** Rough size of one item in the user envelope, label lines included. */
@@ -44,7 +76,10 @@ export function chunkItems<T extends BatchItem>(
   let current: T[] = [];
   let currentChars = 0;
   for (const item of items) {
-    const size = itemChars(item);
+    let size = itemChars(item);
+    if (options.sharedSentences && current.at(-1)?.sentence === item.sentence) {
+      size -= item.sentence.length;
+    }
     const wouldExceed =
       current.length > 0 &&
       (current.length >= maxItems || currentChars + size > maxChars);
@@ -52,6 +87,7 @@ export function chunkItems<T extends BatchItem>(
       chunks.push(current);
       current = [];
       currentChars = 0;
+      size = itemChars(item);
     }
     current.push(item);
     currentChars += size;
@@ -71,6 +107,7 @@ export function chunkItems<T extends BatchItem>(
 export function buildBatchSystem(
   system: string,
   expectedLines: number,
+  sharedSentences = false,
 ): string {
   const lines = Math.max(1, Math.floor(expectedLines) || 1);
   const example = [
@@ -88,6 +125,7 @@ export function buildBatchSystem(
 
 You will now receive several items at once. Apply the instructions above
 independently to EACH item (its sentence disambiguates its selected text).
+${sharedSentences ? "Each Sentence applies to all numbered selected texts following it, until the next Sentence. Return the numbered items in order." : ""}
 
 Output format (strict):
 ${example}

@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   buildBatchSystem,
   buildBatchUser,
+  buildSentenceBatchUser,
   canBatch,
+  canShareSentences,
   chunkItems,
   countAnswerLines,
+  groupItemsBySentence,
   parseBatchOutput,
 } from "../src/modules/preprocess/batch";
 
@@ -47,6 +50,52 @@ describe("chunkItems", () => {
     const chunks = chunkItems(items, { maxItems: 10, maxChars: 1000 });
     expect(chunks).toHaveLength(3);
     expect(chunks[1][0].word).toBe("b");
+  });
+});
+
+describe("shared sentences", () => {
+  it("groups distant occurrences and sends each sentence once per batch", () => {
+    const items = [
+      { word: "bank", sentence: "A bank by the river." },
+      { word: "other", sentence: "Another sentence." },
+      { word: "river", sentence: "A bank by the river." },
+    ];
+    const grouped = groupItemsBySentence(items);
+    expect(grouped.map((item) => item.word)).toEqual([
+      "bank",
+      "river",
+      "other",
+    ]);
+    expect(buildSentenceBatchUser(grouped)).toBe(
+      "Sentence: A bank by the river.\n[[1]]\nSelected text: bank\n[[2]]\nSelected text: river\nSentence: Another sentence.\n[[3]]\nSelected text: other",
+    );
+    expect(buildBatchSystem("BASE", 3, true)).toContain(
+      "until the next Sentence",
+    );
+  });
+
+  it("respects item and character limits even when a sentence spans batches", () => {
+    const sentence = "x".repeat(300);
+    const items = Array.from({ length: 5 }, (_, i) => ({
+      word: `w${i}`,
+      sentence,
+    }));
+    const chunks = chunkItems(items, {
+      maxItems: 2,
+      maxChars: 400,
+      sharedSentences: true,
+    });
+    expect(chunks.map((chunk) => chunk.length)).toEqual([2, 2, 1]);
+    for (const chunk of chunks) {
+      expect(buildSentenceBatchUser(chunk).split(sentence)).toHaveLength(2);
+    }
+  });
+
+  it("only rewrites the built-in user template", () => {
+    expect(
+      canShareSentences("Sentence: {sentence}\nSelected text: {text}"),
+    ).toBe(true);
+    expect(canShareSentences("Translate {text} within {sentence}")).toBe(false);
   });
 });
 

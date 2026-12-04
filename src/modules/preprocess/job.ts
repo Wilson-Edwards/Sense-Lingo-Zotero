@@ -35,9 +35,12 @@ import { resolveWebApis } from "../llm/runtime";
 import {
   buildBatchSystem,
   buildBatchUser,
+  buildSentenceBatchUser,
   canBatch,
+  canShareSentences,
   chunkItems,
   countAnswerLines,
+  groupItemsBySentence,
   parseBatchOutput,
 } from "./batch";
 import {
@@ -352,10 +355,12 @@ class PreprocessJob {
       };
     }
 
+    const shareSentences = canShareSentences(this.userTemplate);
     const chunks = this.batchEnabled
-      ? chunkItems(pending, {
+      ? chunkItems(shareSentences ? groupItemsBySentence(pending) : pending, {
           maxItems: getNumberPref("prefetchBatchSize", 12),
           maxChars: BATCH_MAX_CHARS,
+          sharedSentences: shareSentences,
         })
       : pending.map((entry) => [entry]);
 
@@ -672,16 +677,23 @@ class PreprocessJob {
   private async requestBatch(
     items: readonly JobItem[],
   ): Promise<string[] | null> {
+    const shareSentences = canShareSentences(this.userTemplate);
     const response = await this.requestWithRetry(
       Math.max(MIN_REQUEST_TOKENS, BATCH_TOKENS_PER_ITEM * items.length),
       [
         {
           role: "system",
-          content: buildBatchSystem(this.systemTemplate, this.expectedLines),
+          content: buildBatchSystem(
+            this.systemTemplate,
+            this.expectedLines,
+            shareSentences,
+          ),
         },
         {
           role: "user",
-          content: buildBatchUser(items.map((item) => item.userPrompt)),
+          content: shareSentences
+            ? buildSentenceBatchUser(items)
+            : buildBatchUser(items.map((item) => item.userPrompt)),
         },
       ],
       this.batchTimeout(items.length),
