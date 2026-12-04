@@ -59,7 +59,7 @@
 | `popupFontSize`            | number       | `12`       | ✅     | 弹窗内译文字号（px，限制 8–32）；弹窗宽度随字号等比放宽                                                              |
 | `requestTimeoutMs`         | number       | `30000`    | ✅     | 请求超时（毫秒）；超时会提示重试而不是静默失败                                                                       |
 | `stream`                   | boolean      | `true`     | ✅     | 流式输出（默认开启）：请求带 `stream: true`，译文边生成边显示；超时按「空闲」重新计时                                |
-| `debug`                    | boolean      | `false`    | ✅     | 输出详细日志到 Zotero `帮助 → 调试输出`                                                                              |
+| `debug`                    | boolean      | `true`     | ✅     | 输出详细日志到 Zotero 调试输出及数据目录下的 `sense-lingo.log`                                                       |
 
 \* `promptProfiles` 不直接呈现为输入框，而是由设置页的模板编辑器读写；它存整个提示词库，
 `promptProfileWord` / `promptProfileSentence` 只记录每种类型当前选中的模板 id。

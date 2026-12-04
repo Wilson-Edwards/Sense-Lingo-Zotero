@@ -178,25 +178,25 @@ Settings live under `Edit` → `Settings` → `Sense Lingo`. The full 25-key ref
 isolation and `about:config` recipes are in
 **[the configuration reference](docs/configuration.md)** (Chinese).
 
-| Setting             | Default    | Purpose                                                                  |
-| ------------------- | ---------- | ------------------------------------------------------------------------ |
-| Provider preset     | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `custom`           |
-| API Key             | empty      | Required; stored in plain text in Zotero prefs                           |
-| Base URL / Model    | empty      | Blank = preset; a bare host gets `/v1` appended automatically            |
-| Temperature         | `0.3`      | Lower is more stable; 0–0.5 is recommended for translation               |
-| Max tokens          | `1024`     | Upper bound for one response                                             |
-| Kind detection mode | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                                 |
-| Max words / chars   | `3` / `40` | Above these, a selection is treated as a sentence                        |
-| Word mode context   | on         | Off = dictionary-style lookup without the containing sentence            |
-| Sentence neighbours | off        | Adds one sentence before and after (more tokens)                         |
-| Max sentence chars  | `400`      | Context is truncated beyond this, and the panel says so                  |
-| Popup button        | on         | Inject the “Translate” button into the selection popup                   |
-| Auto-translate      | off        | Translate on selection and hide the button                               |
-| Shortcut            | on         | `Ctrl/⌘ + Shift + T`                                                     |
-| Popup font size     | `12`       | 8–32 px                                                                  |
-| Request timeout     | `30000`    | Milliseconds; timeouts surface a retry hint                              |
-| Streaming           | on         | On by default; text appears as it is generated, timeout counts idle time |
-| Debug logging       | off        | Writes details to `Help → Debug Output Logging`                          |
+| Setting             | Default    | Purpose                                                                         |
+| ------------------- | ---------- | ------------------------------------------------------------------------------- |
+| Provider preset     | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `custom`                  |
+| API Key             | empty      | Required; stored in plain text in Zotero prefs                                  |
+| Base URL / Model    | empty      | Blank = preset; a bare host gets `/v1` appended automatically                   |
+| Temperature         | `0.3`      | Lower is more stable; 0–0.5 is recommended for translation                      |
+| Max tokens          | `1024`     | Upper bound for one response                                                    |
+| Kind detection mode | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                                        |
+| Max words / chars   | `3` / `40` | Above these, a selection is treated as a sentence                               |
+| Word mode context   | on         | Off = dictionary-style lookup without the containing sentence                   |
+| Sentence neighbours | off        | Adds one sentence before and after (more tokens)                                |
+| Max sentence chars  | `400`      | Context is truncated beyond this, and the panel says so                         |
+| Popup button        | on         | Inject the “Translate” button into the selection popup                          |
+| Auto-translate      | off        | Translate on selection and hide the button                                      |
+| Shortcut            | on         | `Ctrl/⌘ + Shift + T`                                                            |
+| Popup font size     | `12`       | 8–32 px                                                                         |
+| Request timeout     | `30000`    | Milliseconds; timeouts surface a retry hint                                     |
+| Streaming           | on         | On by default; text appears as it is generated, timeout counts idle time        |
+| Debug logging       | on         | Writes details to `Help → Debug Output Logging` and the data directory log file |
 
 > `targetLang` defaults to `zh-CN` and is not exposed in the settings pane yet. Change it via
 > `about:config`: `extensions.zotero.sense-lingo.targetLang`.
@@ -308,8 +308,10 @@ zotero-pdf-translate.
 - **API key storage**: stored in local Zotero prefs (`extensions.zotero.sense-lingo.apiKey`) in
   **plain text**. Any process that can read your Zotero profile can read it; do not use this on a
   shared machine.
-- **Logs**: source text and translations are not logged by default. With `debug` on, details go to
-  Zotero's debug output — do not screenshot bug reports with debug enabled.
+- **Logs**: debug logging is enabled by default and may include source text. Logs go to Zotero's
+  debug output and `sense-lingo.log` in the data directory. At 5 MiB the file rotates to
+  `sense-lingo.log.1`. Review logs before sharing them; warnings and errors are still logged when
+  debug logging is disabled.
 - **Compliance**: follow your provider's terms and your institution's rules on sending paper content
   off-device. For confidential material, use a local OpenAI-compatible endpoint
   (`Custom` + a localhost URL).

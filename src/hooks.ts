@@ -9,7 +9,7 @@ import { registerSelectionPopup } from "./modules/reader/selectionPopup";
 import { attachShortcutToWindow } from "./modules/reader/shortcuts";
 import { registerPrefsScripts } from "./modules/ui/preferences";
 import { initLocale } from "./utils/locale";
-import { error as logError, log, warn } from "./utils/logger";
+import { error as logError, flushLogs, log, warn } from "./utils/logger";
 
 async function onStartup(): Promise<void> {
   await Promise.all([
@@ -75,6 +75,7 @@ async function onShutdown(): Promise<void> {
   } catch (e) {
     warn("failed to close cache db", e);
   }
+  await flushLogs();
   delete (Zotero as unknown as Record<string, unknown>)[config.addonInstance];
 }
 

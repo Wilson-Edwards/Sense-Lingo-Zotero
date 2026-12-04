@@ -177,7 +177,7 @@ Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取�
 | 弹窗字号          | `12`       | 8–32 px                                                        |
 | 请求超时          | `30000`    | 毫秒；超时提示重试                                             |
 | 流式输出          | 开         | 默认开启；边生成边显示，超时按空闲时间计算                     |
-| 调试日志          | 关         | 输出到 `帮助 → 调试输出`                                       |
+| 调试日志          | 开         | 输出到 `帮助 → 调试输出`和数据目录中的日志文件                 |
 
 > 目标语言 `targetLang` 默认 `zh-CN`，目前未出现在设置页，可在 `about:config` 里修改
 > `extensions.zotero.sense-lingo.targetLang`。
@@ -275,8 +275,9 @@ Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取�
   翻译请求不经过任何本项目的中转服务器。
 - **API Key 存储**：保存在本机 Zotero prefs（`extensions.zotero.sense-lingo.apiKey`），**未加密**。
   任何能读取你 Zotero 配置目录的进程都能拿到它；不要在多用户共用机器上使用。
-- **日志**：默认不记录原文与译文；开启 `debug` 后会写入 Zotero 调试输出，
-  请勿在开启 debug 时截图上报。
+- **日志**：日志写入 Zotero 调试输出和数据目录下的 `sense-lingo.log`，达到 5 MiB 后
+  轮转并保留一份旧文件 `sense-lingo.log.1`。默认开启的 `debug` 详细日志可能包含原文，
+  分享日志前请检查内容；关闭后仍记录警告和错误。
 - **合规**：请遵守所用服务商的条款，以及所在机构对文献内容外发的规定。
   涉密 / 受限材料请改用本地部署的 OpenAI 兼容端点（`Custom` + 本机地址）。
 

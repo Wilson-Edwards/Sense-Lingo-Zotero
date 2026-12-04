@@ -2,6 +2,34 @@ import { config } from "../../package.json";
 import { getBooleanPref } from "./prefs";
 
 const PREFIX = `[${config.addonRef}]`;
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
+let fileQueue: Promise<void> = Promise.resolve();
+
+/** Wait for queued writes when the plugin is unloaded. */
+export async function flushLogs(): Promise<void> {
+  await fileQueue;
+}
+
+async function appendFile(line: string): Promise<void> {
+  const directory = Zotero.DataDirectory?.dir;
+  if (
+    !directory ||
+    typeof IOUtils === "undefined" ||
+    typeof PathUtils === "undefined"
+  ) {
+    return;
+  }
+  const path = PathUtils.join(directory, "sense-lingo.log");
+  if (await IOUtils.exists(path)) {
+    const { size = 0 } = await IOUtils.stat(path);
+    if (size >= MAX_LOG_BYTES) {
+      await IOUtils.move(path, `${path}.1`);
+    }
+  }
+  await IOUtils.writeUTF8(path, `${new Date().toISOString()} ${line}\n`, {
+    mode: "appendOrCreate",
+  });
+}
 
 function stringify(value: unknown): string {
   if (typeof value === "string") {
@@ -23,7 +51,7 @@ function stringify(value: unknown): string {
  */
 function debugEnabled(): boolean {
   try {
-    return getBooleanPref("debug", false);
+    return getBooleanPref("debug", true);
   } catch {
     return false;
   }
@@ -35,6 +63,8 @@ function emit(line: string): void {
   } catch {
     // Unit tests run outside Zotero; there is no debug output to write to.
   }
+  // Serialize appends and rotation. Never let a filesystem error break a job.
+  fileQueue = fileQueue.then(() => appendFile(line)).catch(() => undefined);
 }
 
 /** Verbose log, only when the `debug` pref is on. */
