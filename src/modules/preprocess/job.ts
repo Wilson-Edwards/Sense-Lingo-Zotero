@@ -174,6 +174,7 @@ class PreprocessJob {
   private itemTitle = "";
   private promptSignature = "";
   private batchEnabled = false;
+  private shareSentenceBatches = false;
   private expectedLines = 0;
 
   private total = 0;
@@ -356,6 +357,7 @@ class PreprocessJob {
     }
 
     const shareSentences = canShareSentences(this.userTemplate);
+    this.shareSentenceBatches = shareSentences;
     const chunks = this.batchEnabled
       ? chunkItems(shareSentences ? groupItemsBySentence(pending) : pending, {
           maxItems: getNumberPref("prefetchBatchSize", 12),
@@ -676,8 +678,8 @@ class PreprocessJob {
    */
   private async requestBatch(
     items: readonly JobItem[],
+    shareSentences: boolean,
   ): Promise<string[] | null> {
-    const shareSentences = canShareSentences(this.userTemplate);
     const response = await this.requestWithRetry(
       Math.max(MIN_REQUEST_TOKENS, BATCH_TOKENS_PER_ITEM * items.length),
       [
@@ -743,9 +745,22 @@ class PreprocessJob {
       return;
     }
     if (this.batchEnabled && chunk.length > 1) {
+      const shareSentences = this.shareSentenceBatches;
+      // Chunks planned with shared sentences can exceed the ordinary prompt
+      // budget after switching back to one sentence per item.
+      if (!shareSentences) {
+        const smaller = chunkItems(chunk, {
+          maxItems: chunk.length,
+          maxChars: BATCH_MAX_CHARS,
+        });
+        if (smaller.length > 1) {
+          for (const part of smaller) await this.handleChunk(part, depth);
+          return;
+        }
+      }
       let parseFailure = false;
       try {
-        const translations = await this.requestBatch(chunk);
+        const translations = await this.requestBatch(chunk, shareSentences);
         if (translations) {
           await this.write(chunk, translations);
           return;
@@ -772,6 +787,14 @@ class PreprocessJob {
           this.stopForError(e);
           return;
         }
+      }
+      if (parseFailure && shareSentences) {
+        // Some models do not follow the shared-context format. Try the
+        // established batch envelope and use it for the rest of this job.
+        this.shareSentenceBatches = false;
+        warn("shared-sentence batch output invalid; using standard batches");
+        await this.handleChunk(chunk, depth);
+        return;
       }
       if (parseFailure && depth < 1 && chunk.length > 1) {
         const middle = Math.ceil(chunk.length / 2);
