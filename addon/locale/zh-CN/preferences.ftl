@@ -67,6 +67,7 @@ pref-prefetch-batch = 每批条数
 pref-prefetch-concurrency = 并发请求数
 pref-prefetch-delay = 请求间隔（毫秒）
 pref-prefetch-sentences = 每词最多代表句数（不是全文覆盖）
+pref-prefetch-tuning-hint = 以上四项按预处理服务商（当前：{ $provider }）分别保存；切换服务商时恢复各自的取值，互不覆盖。
 pref-prefetch-language-filter = 预处理语言过滤
 pref-prefetch-language-system = 跟随目标语言（默认）
 pref-prefetch-language-none = 不过滤

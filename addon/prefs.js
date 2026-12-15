@@ -63,6 +63,10 @@ pref("autoCacheOnMiss", true);
 pref("prefetchConcurrency", 2);
 pref("prefetchBatchSize", 12);
 pref("prefetchMaxSentencesPerWord", 3);
+// Per-provider pacing (batch size / concurrency / delay / sentences per word),
+// keyed by provider id (JSON). The flat prefs above describe the provider the
+// preprocessing scope currently uses; this pref keeps the others.
+pref("prefetchTuning", "");
 // Follow the Zotero/computer language unless the user chooses an override.
 pref("prefetchLanguageFilter", "system");
 // Translate every eligible word in every distinct sentence. This can use many

@@ -61,6 +61,7 @@ declare namespace _ZoteroTypes {
       prefetchConcurrency: number;
       prefetchBatchSize: number;
       prefetchMaxSentencesPerWord: number;
+      prefetchTuning: string;
       prefetchLanguageFilter: string;
       prefetchFullPreprocess: boolean;
       prefetchDelayMs: number;

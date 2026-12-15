@@ -73,6 +73,13 @@ import {
   subscribePreprocessProgress,
 } from "../preprocess/job";
 import { normalizePreprocessLanguageFilter } from "../preprocess/extract";
+import {
+  PREFETCH_TUNING_FIELDS,
+  parsePrefetchTuning,
+  serializePrefetchTuning,
+  switchPrefetchTuning,
+  type PrefetchTuning,
+} from "../preprocess/tuning";
 import { isEpubAttachment } from "../preprocess/menu";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
@@ -463,6 +470,7 @@ function syncFromPrefs(win: Window): void {
   updateEffectiveConfig(win, "translation");
   updateEffectiveConfig(win, "preprocess");
   updateDependentControls(win);
+  updateTuningHint(win);
 }
 
 function deduplicateActiveProviderCredentials(scope: ProviderScope): void {
@@ -619,6 +627,69 @@ function updateEffectiveConfig(win: Window, scope: ProviderScope): void {
           : "",
     });
   }
+}
+
+/** Current values of the four per-provider pace knobs in the pane. */
+function readTuningFromForm(win: Window): PrefetchTuning {
+  const value = (key: NumericPrefKey): number =>
+    normalizeNumberPref(key, byId<HTMLInputElement>(win, key)?.value);
+  return {
+    batchSize: value(PREFETCH_TUNING_FIELDS.batchSize),
+    concurrency: value(PREFETCH_TUNING_FIELDS.concurrency),
+    delayMs: value(PREFETCH_TUNING_FIELDS.delayMs),
+    maxSentencesPerWord: value(PREFETCH_TUNING_FIELDS.maxSentencesPerWord),
+  };
+}
+
+/** Show one provider's values and store them in the flat prefs the job reads. */
+function writeTuningToForm(win: Window, tuning: PrefetchTuning): void {
+  for (const field of Object.keys(PREFETCH_TUNING_FIELDS) as Array<
+    keyof PrefetchTuning
+  >) {
+    const key = PREFETCH_TUNING_FIELDS[field];
+    const input = byId<HTMLInputElement>(win, key);
+    if (input) {
+      input.value = String(tuning[field]);
+    }
+    setPrefRaw(key, tuning[field]);
+  }
+}
+
+/**
+ * Hand the four pace knobs over to another provider.
+ *
+ * The job reads the flat prefs, so the target provider's values are written
+ * there, while `prefetchTuning` remembers what the previous provider was tuned
+ * to. Switching back therefore restores that provider's own values instead of
+ * leaking one provider's rate limits into the other.
+ */
+function switchTuningProvider(
+  win: Window,
+  from: ProviderId,
+  to: ProviderId,
+): void {
+  if (from === to) {
+    return;
+  }
+  const result = switchPrefetchTuning(
+    parsePrefetchTuning(getPref("prefetchTuning")),
+    from,
+    to,
+    readTuningFromForm(win),
+  );
+  setPref("prefetchTuning", serializePrefetchTuning(result.stored));
+  writeTuningToForm(win, result.active);
+}
+
+/** Name the provider the four knobs currently belong to. */
+function updateTuningHint(win: Window): void {
+  const hint = byId<HTMLElement>(win, "prefetch-tuning-hint");
+  if (!hint) {
+    return;
+  }
+  hint.textContent = getString("pref-prefetch-tuning-hint", {
+    provider: PROVIDERS[effectiveScopeProvider("preprocess")].label,
+  });
 }
 
 async function testConnection(
@@ -907,7 +978,15 @@ function onProviderChanged(win: Window, scope: ProviderScope): void {
     scope === "translation"
       ? normalizeProviderId(raw)
       : (parseProviderId(raw) ?? "");
+  // The four pace knobs belong to the provider that actually runs the job: the
+  // preprocessing one, or the translation one while preprocessing follows it.
+  const previousTuningProvider = effectiveScopeProvider("preprocess");
   switchProvider(win, scope, next);
+  switchTuningProvider(
+    win,
+    previousTuningProvider,
+    effectiveScopeProvider("preprocess"),
+  );
   updateScopeAvailability(win);
   updatePlaceholders(win, scope);
   updateThinkingToggle(win);
@@ -920,6 +999,7 @@ function onProviderChanged(win: Window, scope: ProviderScope): void {
     updatePlaceholders(win, "preprocess");
     seedModelOptions(win, "preprocess");
   }
+  updateTuningHint(win);
 }
 
 /** DOM ids of one kind's preset editor. */
@@ -1309,10 +1389,7 @@ function updateDependentControls(win: Window): void {
       control.disabled = !cacheEnabled;
     }
   }
-  for (const id of [
-    "prefetchMaxSentencesPerWord",
-    "prefetchLanguageFilter",
-  ]) {
+  for (const id of ["prefetchMaxSentencesPerWord", "prefetchLanguageFilter"]) {
     const control = byId<HTMLInputElement | HTMLSelectElement>(win, id);
     if (control) {
       control.disabled = !cacheEnabled || fullPreprocess;

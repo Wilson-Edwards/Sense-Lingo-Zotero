@@ -38,6 +38,7 @@
 | `prefetchBaseURL`          | string       | `""`       | ✅     | 预处理服务商的接口地址；留空使用该预设                                                                               |
 | `prefetchModel`            | string       | `""`       | ✅     | 预处理服务商的模型；留空使用该预设，可点「获取模型」拉取                                                             |
 | `prefetchProviderConfigs`  | string(JSON) | `""`       | —      | 预处理服务商按预设分别保存的 `apiKey` / `baseURL` / `model`，与 `providerConfigs` 互不影响                           |
+| `prefetchTuning`           | string(JSON) | `""`       | —      | 每批条数 / 并发请求数 / 请求间隔 / 每词代表句数按预处理服务商分别保存，切换服务商时互不覆盖                          |
 | `prefetchLanguageFilter`   | string       | `system`   | ✅     | 默认按 Zotero 界面语言过滤 token；仅全部 token 匹配时跳过整句；可用 `none` / `han` / `latin` 覆盖                    |
 | `temperature`              | string       | `"0.3"`    | ✅     | 越低越稳定，翻译建议 0～0.5；读取时钳制在 0～2                                                                       |
 | `maxTokens`                | number       | `1024`     | ✅     | 单次回复上限                                                                                                         |
@@ -178,6 +179,9 @@ ClinePass 预设内置的 10 个模型（均为真实 Key 实测跑通，剩下�
 - 切换预设时，当前值存进 `prefetchProviderConfigs`，与 `providerConfigs` 完全隔离；
   切回「跟随翻译服务商」会清空这三个字段并回到共用配置（原来的值仍留在存档里，切回该预设即可恢复）；
 - 预处理服务商未填写 API Key 时，任务开跑前就会提示，而不是每条请求各失败一次；
+- **每批条数、并发请求数、请求间隔、每词代表句数**也跟随预处理服务商：切换预设时当前值写进 `prefetchTuning`，
+  并载入目标服务商自己的值（从未调过则回到默认 `12 / 2 / 200 / 3`）。运行时的生效值仍是那四个扁平偏好键，
+  所以不同服务商的限流节奏可以分开调，来回切换后各自还原；
 - **温度、最大 tokens、请求超时、流式开关、禁止思考**是所有作用域共享的：它们描述「怎么问」而不是「问谁」。
   预翻译本身固定非流式，并按条数放大 `max_tokens`；「禁止思考」只要两个作用域中任一预设支持就可用。
 

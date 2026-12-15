@@ -67,6 +67,7 @@ pref-prefetch-batch = Items per batch
 pref-prefetch-concurrency = Concurrent requests
 pref-prefetch-delay = Delay between requests (ms)
 pref-prefetch-sentences = Representative sentences per word (not full coverage)
+pref-prefetch-tuning-hint = These four settings are saved per pre-translation provider (now: { $provider }); switching providers restores each one's own values.
 pref-prefetch-language-filter = Pre-translation language filter
 pref-prefetch-language-system = Follow target language (default)
 pref-prefetch-language-none = Do not filter
