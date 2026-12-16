@@ -126,14 +126,22 @@ unzip -p .scaffold/build/sense-lingo.xpi manifest.json | grep strict_
   `INVALID_US_IPA`、`INVALID_UK_IPA` 表示对应行缺少斜杠包裹的转写。
 - `INVALID_JSON`、`INVALID_RESPONSE`、`NO_CHOICE`、`EMPTY_CONTENT` 表示上游响应无法解析或没有可用正文。
   若 `finishReason` 为 `length`，检查输出是否被截断。未返回的结束原因和输出 token 数记为 `null`。
+- `MISSING_US_LABEL` 这类格式失败，打开调试日志后按同一 `batchId` 搜 `preprocess response`：
+  它的 `text` 就是模型这一次的原文，`chars` 为截断前长度，`truncated` 表示只记录了前 4000 字符。
+  这样能直接看出模型是少写了音标行，还是把标签换成了别的写法。
+- 批次会随解析失败减半到 1 条。之后每连续 5 次单条写入成功，就会发一次 2 条的试探：
+  日志里表现为 `preprocess batch recovery probing`，随后同一个 `batchId` 前缀出现 `mode: "batch"`
+  且 `items` 为 2 的请求。试探失败会立刻退回 1 条并重新计数，不会影响已写入的词条。
 - 遇到 `HTTP`、`TIMEOUT` 或 `NETWORK`，先排查服务商状态、请求超时和网络连接。
 
 开启调试日志后，搜索 `preprocess request`，按 `batchId` 和 `attempt` 找到对应请求。
 `mode` 区分探测、单条和批量。若网关要求去掉推理开关后重发，`send` 会递增。
 `items` 逐项记录编号、单词和预处理提取的原句，沿用 `maxSentenceChars` 的上下文上限。
 `body.messages` 保存实际使用的完整提示词，`body` 还包含模型、温度、输出上限和流式开关等参数。
+`preprocess response` 用相同的 `batchId` 和 `attempt` 记录返回原文，`text` 最多 4000 字符，
+`chars`、`loggedChars`、`truncated` 分别表示原始长度、实际记录长度和是否截断。
 日志不会额外截短原句，也不记录请求头或接口地址。分享前请检查书籍原文和自定义提示词。
-关闭调试日志即可停止记录请求正文，批次警告仍保留。
+关闭调试日志即可停止记录请求正文和模型返回，批次警告仍保留。
 
 ### Token 成本大概是多少
 

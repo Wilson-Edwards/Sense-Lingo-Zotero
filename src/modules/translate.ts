@@ -404,6 +404,17 @@ export async function translate(
       { role: "system", content: rendered.system },
       { role: "user", content: userPrompt },
     ],
+    // Same rule as the preprocessing log: only while `debug` is on.
+    responseLog: getBooleanPref("debug", true)
+      ? {
+          label: "translate response",
+          context: {
+            kind,
+            profileId: rendered.profileId,
+            hasContext: !!context,
+          },
+        }
+      : undefined,
     onDelta: input.onDelta
       ? (delta) => {
           streamedRaw += delta;

@@ -308,8 +308,9 @@ zotero-pdf-translate.
 - **API key storage**: stored in local Zotero prefs (`extensions.zotero.sense-lingo.apiKey`) in
   **plain text**. Any process that can read your Zotero profile can read it; do not use this on a
   shared machine.
-- **Debug logging** is enabled by default and records source sentences, full prompts and request
-  parameters for each preprocessing request. Logs go to Zotero's debug output and
+- **Debug logging** is enabled by default and records source sentences, full prompts, request
+  parameters and the model's raw replies (each reply truncated to 4000 characters) for every
+  preprocessing request. Logs go to Zotero's debug output and
   `sense-lingo.log` in the data directory. At 100 MiB the file rotates to `sense-lingo.log.1`.
   Review logs before sharing them. Warnings and errors are still logged when debug logging is disabled.
 - **Compliance**: follow your provider's terms and your institution's rules on sending paper content

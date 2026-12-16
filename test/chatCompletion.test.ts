@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   LlmError,
@@ -320,5 +320,53 @@ describe("provider presets", () => {
     expect(
       resolveProviderConfig({ provider: "openai", stream: false }).stream,
     ).toBe(false);
+  });
+});
+
+describe("responseLog", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the head of a long answer and redacts the credential", async () => {
+    const lines: string[] = [];
+    vi.stubGlobal("Zotero", {
+      debug: (line: string) => lines.push(line),
+      Prefs: { get: () => true },
+    });
+    const answer = `${"sk-test ".repeat(10)}tail`;
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        choices: [{ message: { content: answer }, finish_reason: "stop" }],
+      }),
+    );
+
+    const result = await chatCompletion({
+      messages,
+      config: { ...config, apiKey: "sk-test" },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      responseLog: {
+        label: "test response",
+        context: { tag: "x" },
+        maxChars: 12,
+      },
+    });
+
+    expect(result.content).toBe(answer);
+    const logged = lines
+      .filter((line) => line.includes("] test response "))
+      .map((line) => JSON.parse(line.slice(line.indexOf("{"))));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({
+      tag: "x",
+      provider: "openai",
+      finishReason: "stop",
+      // Counted before redaction, so it matches the raw answer length.
+      chars: answer.length,
+      loggedChars: 12,
+      truncated: true,
+    });
+    expect(logged[0].text).toHaveLength(12);
+    expect(JSON.stringify(logged[0])).not.toContain("sk-test");
   });
 });

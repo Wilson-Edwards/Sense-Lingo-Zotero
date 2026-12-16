@@ -699,11 +699,30 @@ function parseJsonBody(text: string): unknown {
   }
 }
 
+/** Longest raw answer a debug log keeps. A format slip shows up in the head. */
+export const RESPONSE_LOG_CHARS = 4000;
+
+/**
+ * Optional debug echo of the model's answer.
+ *
+ * Callers only set it while verbose logging is on, so a reply never reaches the
+ * log by accident. `context` should repeat identifiers and sizes, not the word
+ * and sentence the matching request line already holds.
+ */
+export interface ResponseLogOptions {
+  label: string;
+  context?: Record<string, unknown>;
+  /** Defaults to `RESPONSE_LOG_CHARS`. */
+  maxChars?: number;
+}
+
 export interface ChatRequestOptions {
   messages: ChatMessage[];
   config: EffectiveProviderConfig;
   /** Optional debug context. Log the actual POST body, never headers or the URL. */
   requestLog?: { label: string; context: Record<string, unknown> };
+  /** Optional debug echo of the answer text, credential-redacted and truncated. */
+  responseLog?: ResponseLogOptions;
   /** Injected in tests. */
   fetchImpl?: typeof fetch;
   /** Overrides `config.timeoutMs`. */
@@ -724,6 +743,47 @@ export interface ChatResult extends CompletionMetadata {
   elapsedMs: number;
   /** True when at least one incremental delta was received. */
   streamed: boolean;
+}
+
+/**
+ * Write one answer into the debug log.
+ *
+ * The answer is the only evidence for a rejected batch: `MISSING_US_LABEL`
+ * says a line lacked the label, but not what the model wrote instead. Numbers
+ * come first so a reader can sort replies by size, `text` last because it is
+ * the long field. The credential is redacted before truncation, and JSON
+ * escaping keeps a multi-line answer on one log line.
+ */
+function logResponse(
+  spec: ResponseLogOptions | undefined,
+  config: EffectiveProviderConfig,
+  answer: {
+    content: string;
+    finishReason?: string;
+    completionTokens?: number;
+    elapsedMs: number;
+  },
+): void {
+  if (!spec) {
+    return;
+  }
+  const limit = Math.max(1, Math.floor(spec.maxChars ?? RESPONSE_LOG_CHARS));
+  const raw = answer.content ?? "";
+  const text = redactCredential(raw, config.apiKey);
+  log(spec.label, {
+    ...spec.context,
+    provider: config.provider,
+    model: config.model,
+    finishReason: answer.finishReason ?? null,
+    completionTokens: answer.completionTokens ?? null,
+    elapsedMs: answer.elapsedMs,
+    // `chars` matches `responseChars` in the batch warning; both count the
+    // answer as received, before redaction or truncation.
+    chars: raw.length,
+    loggedChars: Math.min(text.length, limit),
+    truncated: text.length > limit,
+    text: text.slice(0, limit),
+  });
 }
 
 /**
@@ -904,6 +964,12 @@ export async function chatCompletion(
       ? await readStreamedResponse(response, onDelta, armTimeout, apis)
       : parseChatCompletion(parseJsonBody(await response.text()));
     const content = parsed.content.trim();
+    logResponse(options.responseLog, config, {
+      content: parsed.content ?? "",
+      finishReason: parsed.finishReason,
+      completionTokens: parsed.completionTokens,
+      elapsedMs: Date.now() - startedAt,
+    });
     if (!content) {
       throw new LlmError("EMPTY", "Model returned an empty message", {
         completion: {

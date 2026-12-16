@@ -89,6 +89,17 @@ const SHARED_COOLDOWN_MS = 60_000;
 const SHARED_PROBE_ITEMS = 2;
 /** Successful batches needed before the batch size grows by one item. */
 const BATCH_RECOVERY_STREAK = 5;
+/**
+ * Successful single requests needed before a degraded job asks for two items
+ * again.
+ *
+ * `shrinkBatch()` stops at one item, and a one-item chunk is always sent as a
+ * single request, so `noteBatchSuccess` can never raise the size again: without
+ * this counter a format error early in a book pins the rest of it to one
+ * request per word. Same step as `BATCH_RECOVERY_STREAK`, for the same reason:
+ * recover slowly enough that a probe failure costs two items, not a batch.
+ */
+const SINGLE_RECOVERY_STREAK = 5;
 /** Successful requests needed before the concurrency cap grows by one. */
 const CONCURRENCY_RECOVERY_STREAK = 10;
 const SLOT_POLL_MS = 100;
@@ -165,6 +176,8 @@ interface PreprocessStats {
   partialBatches: number;
   sharedFallbacks: number;
   splitBatches: number;
+  /** Times a job degraded to one item per request tried a two-item batch. */
+  recoveryProbes: number;
   written: number;
   rejectedItems: number;
 }
@@ -190,6 +203,7 @@ function createStats(): PreprocessStats {
     partialBatches: 0,
     sharedFallbacks: 0,
     splitBatches: 0,
+    recoveryProbes: 0,
     written: 0,
     rejectedItems: 0,
   };
@@ -303,6 +317,8 @@ class PreprocessJob {
   private configuredBatchSize = 12;
   private currentBatchSize = 12;
   private batchSuccessStreak = 0;
+  /** Single successes since the last shrink; only counts at size 1. */
+  private singleSuccessStreak = 0;
   private configuredConcurrency = 2;
   private concurrencyLimit = 2;
   private activeChunks = 0;
@@ -833,6 +849,7 @@ class PreprocessJob {
       rejectedItems: stats.rejectedItems,
       sharedFallbacks: stats.sharedFallbacks,
       splitBatches: stats.splitBatches,
+      recoveryProbes: stats.recoveryProbes,
     });
   }
 
@@ -925,22 +942,34 @@ class PreprocessJob {
         if (attempt > 1) {
           this.stats.retries += 1;
         }
+        const debug = getBooleanPref("debug", true);
+        const requestContext = {
+          ...context,
+          attempt,
+          mode: batch ? "batch" : mode,
+        };
         const response = await chatCompletion({
           config,
           messages,
-          requestLog: getBooleanPref("debug", true)
+          requestLog: debug
             ? {
                 label: "preprocess request",
                 context: {
-                  ...context,
-                  attempt,
-                  mode: batch ? "batch" : mode,
+                  ...requestContext,
                   items: items.map(({ word, sentence }, index) => ({
                     item: index + 1,
                     word,
                     sentence,
                   })),
                 },
+              }
+            : undefined,
+          // The answer is what proves a rejected item's format; the words are
+          // already in the request line, so only their count is repeated here.
+          responseLog: debug
+            ? {
+                label: "preprocess response",
+                context: { ...requestContext, items: items.length },
               }
             : undefined,
           timeoutMs,
@@ -1587,11 +1616,49 @@ class PreprocessJob {
     }
   }
 
+  /**
+   * Count a stored single-item answer as evidence that the format works.
+   *
+   * A job degraded to one item per request is otherwise a dead end: `takeChunk`
+   * hands out one item, `handleChunk` sends it through `handleIndividually`, and
+   * `noteBatchSuccess` never runs. After `SINGLE_RECOVERY_STREAK` successes the
+   * next chunk is asked for two items — either the batch format works again and
+   * `noteBatchSuccess` keeps raising the size, or the probe fails once and
+   * `shrinkBatch` puts it straight back to one.
+   *
+   * Nothing is counted while the size is above one (a one-item tail chunk is not
+   * a degradation) or when batching is off altogether.
+   */
+  private noteSingleSuccess(): void {
+    if (
+      !this.batchEnabled ||
+      this.configuredBatchSize <= 1 ||
+      this.currentBatchSize !== 1
+    ) {
+      return;
+    }
+    this.singleSuccessStreak += 1;
+    if (this.singleSuccessStreak < SINGLE_RECOVERY_STREAK) {
+      return;
+    }
+    this.singleSuccessStreak = 0;
+    this.batchSuccessStreak = 0;
+    this.currentBatchSize = 2;
+    this.stats.recoveryProbes += 1;
+    log("preprocess batch recovery probing", {
+      batchSize: this.currentBatchSize,
+      singleSuccesses: SINGLE_RECOVERY_STREAK,
+    });
+  }
+
   private shrinkBatch(): void {
     const next = Math.max(1, Math.floor(this.currentBatchSize / 2));
     if (next !== this.currentBatchSize) {
       this.currentBatchSize = next;
       this.batchSuccessStreak = 0;
+      // A failure just proved the previous size wrong; restart the climb from
+      // single requests instead of probing again immediately.
+      this.singleSuccessStreak = 0;
       warn("preprocess batch size reduced", { batchSize: next });
     }
   }
@@ -1650,11 +1717,14 @@ class PreprocessJob {
       try {
         const raw = await this.requestSingle(item);
         await this.write([item], [normalizeWordTranslation(raw)]);
+        this.noteSingleSuccess();
       } catch (e) {
         if (isCancelledError(e)) {
           this.cancelled = true;
           return;
         }
+        // A failed answer is not evidence the batch format works.
+        this.singleSuccessStreak = 0;
         if (this.isFatal(e)) {
           this.stopForError(e);
           return;

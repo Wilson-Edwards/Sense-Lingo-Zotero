@@ -68,6 +68,12 @@ function requests(lines: string[]) {
     .map((line) => JSON.parse(line.slice(line.indexOf("{"))));
 }
 
+function responses(lines: string[]) {
+  return lines
+    .filter((line) => line.includes("] preprocess response "))
+    .map((line) => JSON.parse(line.slice(line.indexOf("{"))));
+}
+
 /** The stubbed Zotero has no windows; the job only needs `confirm`. */
 function installConfirm(answer: boolean) {
   const confirm = vi.fn(() => answer);
@@ -187,6 +193,40 @@ it("matches the actual POST body and connects each attempt to its batch error", 
   expect(lines.join("\n")).not.toMatch(/private-key|Authorization|https:\/\//i);
 });
 
+it("records the raw answer next to the request that asked for it", async () => {
+  vi.useFakeTimers();
+  const lines = installZotero(true);
+  const answer = "one\n美式音标：/a/\n英式音标：/a/";
+  const reply = `[[1]]\n${answer}\n[[2]]\n${answer}`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => completion(reply)),
+  );
+  const job = startPreprocess(42, { confirm: false });
+  await vi.runAllTimersAsync();
+  expect(await job).toMatchObject({ done: 2 });
+
+  const asked = requests(lines);
+  const answers = responses(lines);
+  expect(answers).toHaveLength(1);
+  expect(answers[0]).toMatchObject({
+    batchId: asked[0].batchId,
+    attachment: 42,
+    attempt: 1,
+    mode: "batch",
+    items: 2,
+    provider: "openai",
+    model: "test-model",
+    finishReason: "stop",
+    truncated: false,
+  });
+  // The whole answer, not a formatting hint: this is what proves why an item
+  // was rejected as MISSING_US_LABEL.
+  expect(answers[0].text).toBe(reply);
+  expect(answers[0].chars).toBe(reply.length);
+  expect(answers[0].loggedChars).toBe(reply.length);
+});
+
 it("logs full sentences for custom single-word templates and redacts credentials", async () => {
   const sentence = "Private ".repeat(25) + "sentence.";
   vi.mocked(getEpubSections).mockResolvedValueOnce([
@@ -266,6 +306,80 @@ it("logs safe diagnostics across retries and the shared-to-standard fallback", a
     finishReason: "other",
   });
   expect(lines.join("\n")).not.toMatch(/private/i);
+  // Debug is off here: the answers themselves must stay out of the log.
+  expect(responses(lines)).toHaveLength(0);
+});
+
+it("grows a degraded batch back to two items after enough single successes", async () => {
+  vi.useFakeTimers();
+  const text = "Alpha bravo charlie delta echo foxtrot golf hotel.";
+  vi.mocked(getEpubSections).mockResolvedValueOnce([{ href: "", text }]);
+  const lines = installZotero(true, {
+    prefetchBatchSize: 2,
+    prefetchConcurrency: 1,
+    prefetchShareSentences: false,
+  });
+  const answer = "one\n美式音标：/a/\n英式音标：/a/";
+  let calls = 0;
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    calls += 1;
+    if (calls === 1) {
+      // Nothing verifiable in the pair: it is split into two single requests.
+      return completion("[[1]]\ninvalid");
+    }
+    const body = JSON.parse(String(init.body));
+    const blocks = String(body.messages[1].content).includes("[[2]]") ? 2 : 1;
+    const content = Array.from(
+      { length: blocks },
+      (_unused, index) => `[[${index + 1}]]\n${answer}`,
+    ).join("\n");
+    return completion(blocks === 1 ? answer : content);
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const job = startPreprocess(42, { confirm: false });
+  await vi.runAllTimersAsync();
+  expect(await job).toEqual({ status: "done", done: 8, failed: 0 });
+
+  const asked = requests(lines);
+  expect(asked[0]).toMatchObject({ mode: "batch", items: expect.any(Array) });
+  expect(asked[0].items).toHaveLength(2);
+  // One item per request while the job is degraded.
+  expect(asked.slice(1, 6).map((entry) => entry.mode)).toEqual([
+    "single",
+    "single",
+    "single",
+    "single",
+    "single",
+  ]);
+  // After five stored answers the pair is asked for again as a batch.
+  const rebatched = asked.slice(6).filter((entry) => entry.mode === "batch");
+  expect(rebatched).toHaveLength(1);
+  expect(rebatched[0].items).toHaveLength(2);
+
+  const probe = lines.filter((line) =>
+    line.includes("preprocess batch recovery probing"),
+  );
+  expect(probe).toHaveLength(1);
+  expect(JSON.parse(probe[0].slice(probe[0].indexOf("{")))).toEqual({
+    batchSize: 2,
+    singleSuccesses: 5,
+  });
+  // The probe precedes the request it re-enabled.
+  expect(lines.indexOf(probe[0])).toBeLessThan(
+    lines.findIndex(
+      (line) =>
+        line.includes(`"batchId":"${rebatched[0].batchId}"`) &&
+        line.includes("preprocess request"),
+    ),
+  );
+  const summary = lines.find((line) =>
+    line.includes("preprocess usage summary"),
+  );
+  expect(JSON.parse(summary!.slice(summary!.indexOf("{")))).toMatchObject({
+    recoveryProbes: 1,
+    splitBatches: 1,
+  });
 });
 
 it("identifies a retryable HTTP failure separately from parsing", async () => {
