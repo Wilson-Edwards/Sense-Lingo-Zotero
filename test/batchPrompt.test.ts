@@ -6,8 +6,10 @@ import {
   buildSentenceBatchUser,
   canBatch,
   canShareSentences,
+  chunkEnd,
   chunkItems,
   countAnswerLines,
+  countChunks,
   groupItemsBySentence,
   parseBatchOutput,
   parseBatchOutputItems,
@@ -51,6 +53,33 @@ describe("chunkItems", () => {
     const chunks = chunkItems(items, { maxItems: 10, maxChars: 1000 });
     expect(chunks).toHaveLength(3);
     expect(chunks[1][0].word).toBe("b");
+  });
+
+  it("walks the same chunks with a cursor without building them", () => {
+    const items = Array.from({ length: 7 }, (_unused, index) => ({
+      word: `w${index}`,
+      sentence: index < 3 ? "A shared sentence." : `Sentence ${index}.`,
+    }));
+    for (const sharedSentences of [false, true]) {
+      const options = { maxItems: 3, maxChars: 120, sharedSentences };
+      const chunks = chunkItems(items, options);
+      expect(countChunks(items, options)).toBe(chunks.length);
+      const walked: number[] = [];
+      let start = 0;
+      while (start < items.length) {
+        start = chunkEnd(items, start, options);
+        walked.push(start);
+      }
+      let total = 0;
+      expect(walked).toEqual(
+        chunks.map((chunk) => {
+          total += chunk.length;
+          return total;
+        }),
+      );
+    }
+    expect(countChunks([], { maxItems: 3, maxChars: 120 })).toBe(0);
+    expect(chunkEnd([], 0, { maxItems: 3, maxChars: 120 })).toBe(0);
   });
 });
 

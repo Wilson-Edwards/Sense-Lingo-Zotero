@@ -27,8 +27,10 @@ export interface ExtractOptions {
   /** Zotero UI locale, used when `languageFilter` is `system`. */
   systemLocale?: string;
   /**
-   * Translate every eligible word/sentence pair. Language filtering and the
-   * representative-sentence cap are deliberately ignored in this mode.
+   * Translate every eligible word/sentence pair.
+   *
+   * The language filter still applies, so already-translated passages never
+   * cost a request; only the representative-sentence cap is lifted.
    */
   fullPreprocess?: boolean;
 }
@@ -153,9 +155,11 @@ export function extractCandidates(
   options: ExtractOptions,
 ): ExtractedItem[] {
   const fullPreprocess = options.fullPreprocess === true;
-  const languageFilter = fullPreprocess
-    ? "none"
-    : normalizePreprocessLanguageFilter(options.languageFilter);
+  // Both modes filter the same way; full mode only drops the sentence cap, so
+  // fully translated paragraphs still produce no requests.
+  const languageFilter = normalizePreprocessLanguageFilter(
+    options.languageFilter,
+  );
   const stats = new Map<string, WordStat>();
   let sentenceOrder = 0;
 
@@ -221,9 +225,7 @@ export function extractCandidates(
       )
       .slice(
         0,
-        fullPreprocess
-          ? undefined
-          : Math.max(1, options.maxSentencesPerWord),
+        fullPreprocess ? undefined : Math.max(1, options.maxSentencesPerWord),
       );
     for (const [key, sentenceStat] of chosen) {
       items.push({

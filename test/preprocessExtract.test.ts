@@ -180,13 +180,14 @@ describe("extractCandidates", () => {
     ).toBeGreaterThan(1);
   });
 
-  it("uses every distinct word and sentence pair in full preprocessing mode", () => {
+  it("keeps every word/sentence pair in full mode but still filters language", () => {
     const items = extractCandidates(
       [
         {
           href: "OEBPS/bilingual.xhtml",
           text:
-            "Alpha appears first. Alpha appears second. 中文内容也要翻译。",
+            "Alpha appears first. Alpha appears second. 中文内容也要翻译。 " +
+            "PostgreSQL 支持索引。",
         },
       ],
       {
@@ -197,7 +198,12 @@ describe("extractCandidates", () => {
       },
     );
     expect(items.filter((item) => item.wordKey === "alpha")).toHaveLength(2);
-    expect(items.map((item) => item.wordKey)).toContain("中文内容也要翻译");
+    // A fully Chinese sentence costs no request, and a mixed sentence keeps
+    // only its non-Han token while the original sentence stays as context.
+    expect(items.map((item) => item.wordKey)).not.toContain("中文内容也要翻译");
+    const postgres = items.find((item) => item.wordKey === "postgresql");
+    expect(postgres?.sentence).toContain("PostgreSQL");
+    expect(postgres?.sentence).toContain("支持索引");
   });
 
   it("deduplicates the same word inside one sentence", () => {

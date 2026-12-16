@@ -63,6 +63,46 @@ function itemChars(item: BatchItem): number {
 }
 
 /**
+ * End index (exclusive) of the chunk that starts at `start`.
+ *
+ * This is the only walk over the queue: `chunkItems` materializes its result,
+ * `countChunks` counts it and the preprocessing job reads one chunk at a time
+ * with a cursor, so a preview can never disagree with what is actually sent.
+ */
+export function chunkEnd<T extends BatchItem>(
+  items: readonly T[],
+  start: number,
+  options: ChunkOptions,
+): number {
+  const maxItems = Math.max(1, Math.floor(options.maxItems) || 1);
+  const maxChars = Math.max(200, Math.floor(options.maxChars) || 6000);
+  let end = start;
+  let currentChars = 0;
+  while (end < items.length) {
+    const item = items[end];
+    let size = itemChars(item);
+    if (
+      options.sharedSentences &&
+      end > start &&
+      items[end - 1].sentence === item.sentence
+    ) {
+      size -= item.sentence.length;
+    }
+    const wouldExceed =
+      end > start &&
+      (end - start >= maxItems || currentChars + size > maxChars);
+    if (wouldExceed) {
+      break;
+    }
+    currentChars += size;
+    end += 1;
+  }
+  // An item larger than the budget still gets a chunk of its own instead of
+  // being mixed with others.
+  return end === start ? Math.min(items.length, start + 1) : end;
+}
+
+/**
  * Split items by count and by character budget. An item larger than the budget
  * gets a chunk of its own instead of being mixed with others.
  */
@@ -70,30 +110,26 @@ export function chunkItems<T extends BatchItem>(
   items: readonly T[],
   options: ChunkOptions,
 ): T[][] {
-  const maxItems = Math.max(1, Math.floor(options.maxItems) || 1);
-  const maxChars = Math.max(200, Math.floor(options.maxChars) || 6000);
   const chunks: T[][] = [];
-  let current: T[] = [];
-  let currentChars = 0;
-  for (const item of items) {
-    let size = itemChars(item);
-    if (options.sharedSentences && current.at(-1)?.sentence === item.sentence) {
-      size -= item.sentence.length;
-    }
-    const wouldExceed =
-      current.length > 0 &&
-      (current.length >= maxItems || currentChars + size > maxChars);
-    if (wouldExceed) {
-      chunks.push(current);
-      current = [];
-      currentChars = 0;
-      size = itemChars(item);
-    }
-    current.push(item);
-    currentChars += size;
+  let start = 0;
+  while (start < items.length) {
+    const end = chunkEnd(items, start, options);
+    chunks.push(items.slice(start, end));
+    start = end;
   }
-  if (current.length) {
-    chunks.push(current);
+  return chunks;
+}
+
+/** Number of requests `chunkItems` would produce, without building the arrays. */
+export function countChunks<T extends BatchItem>(
+  items: readonly T[],
+  options: ChunkOptions,
+): number {
+  let chunks = 0;
+  let start = 0;
+  while (start < items.length) {
+    start = chunkEnd(items, start, options);
+    chunks += 1;
   }
   return chunks;
 }

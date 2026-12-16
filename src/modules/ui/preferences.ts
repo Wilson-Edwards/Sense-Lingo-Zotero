@@ -1391,11 +1391,15 @@ function updateDependentControls(win: Window): void {
       control.disabled = !cacheEnabled;
     }
   }
-  for (const id of ["prefetchMaxSentencesPerWord", "prefetchLanguageFilter"]) {
-    const control = byId<HTMLInputElement | HTMLSelectElement>(win, id);
-    if (control) {
-      control.disabled = !cacheEnabled || fullPreprocess;
-    }
+  // Full preprocessing only lifts the representative-sentence cap; the language
+  // filter stays meaningful, because it is what stops already translated
+  // passages from costing requests.
+  const sentenceCap = byId<HTMLInputElement>(
+    win,
+    "prefetchMaxSentencesPerWord",
+  );
+  if (sentenceCap) {
+    sentenceCap.disabled = !cacheEnabled || fullPreprocess;
   }
   if (cacheEnabled) {
     updateScopeAvailability(win);

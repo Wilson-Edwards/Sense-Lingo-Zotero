@@ -1,6 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { startPreprocess } from "../src/modules/preprocess/job";
 import { getEpubSections } from "../src/modules/reader/textSource";
+import {
+  existingEntryKeys,
+  saveAttachmentState,
+} from "../src/modules/cache/db";
+import { sentenceKey, wordKey } from "../src/modules/cache/keys";
+import { getString } from "../src/utils/locale";
 
 vi.mock("../src/modules/reader/textSource", () => ({
   getItemTitle: () => "",
@@ -8,12 +14,14 @@ vi.mock("../src/modules/reader/textSource", () => ({
 }));
 vi.mock("../src/modules/cache/db", () => ({
   getCacheDb: async () => ({}),
-  existingEntryKeys: async () => new Set(),
+  existingEntryKeys: vi.fn(async () => new Set<string>()),
   getMeta: async () => "3",
-  saveAttachmentState: async () => {},
+  saveAttachmentState: vi.fn(async () => {}),
   putEntries: vi.fn(async (rows: unknown[]) => rows.length),
 }));
-vi.mock("../src/utils/locale", () => ({ getString: (key: string) => key }));
+vi.mock("../src/utils/locale", () => ({
+  getString: vi.fn((key: string) => key),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -59,6 +67,79 @@ function requests(lines: string[]) {
     .filter((line) => line.includes("] preprocess request "))
     .map((line) => JSON.parse(line.slice(line.indexOf("{"))));
 }
+
+/** The stubbed Zotero has no windows; the job only needs `confirm`. */
+function installConfirm(answer: boolean) {
+  const confirm = vi.fn(() => answer);
+  const zotero = (
+    globalThis as unknown as {
+      Zotero: { getMainWindow: () => { confirm: () => boolean } };
+    }
+  ).Zotero;
+  zotero.getMainWindow = () => ({ confirm });
+  return confirm;
+}
+
+it("previews cache hits after the lookup and writes nothing when declined", async () => {
+  const sentence = "Alpha bravo charlie delta.";
+  vi.mocked(getEpubSections).mockResolvedValueOnce([
+    { href: "", text: sentence },
+  ]);
+  vi.mocked(existingEntryKeys).mockResolvedValueOnce(
+    new Set([`${wordKey("Alpha")}\u0000${sentenceKey(sentence)}`]),
+  );
+  const lines = installZotero(true, {
+    prefetchBatchSize: 2,
+    prefetchConcurrency: 1,
+  });
+  const confirm = installConfirm(false);
+  vi.mocked(getString).mockClear();
+  vi.mocked(saveAttachmentState).mockClear();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+
+  expect(await startPreprocess(42)).toEqual({
+    status: "not-started",
+    reason: "declined",
+  });
+  expect(confirm).toHaveBeenCalledTimes(1);
+  // Four candidates, one already cached, three left: two chunks of 2 and 1.
+  expect(getString).toHaveBeenCalledWith("prefetch-confirm", {
+    planned: "4",
+    existing: "1",
+    pending: "3",
+    requests: "2",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(saveAttachmentState).not.toHaveBeenCalled();
+  expect(lines.join("\n")).not.toContain("preprocess job");
+});
+
+it("finishes without a prompt or a request when every candidate is cached", async () => {
+  const sentence = "Private sentence.";
+  vi.mocked(existingEntryKeys).mockResolvedValueOnce(
+    new Set([
+      `${wordKey("Private")}\u0000${sentenceKey(sentence)}`,
+      `${wordKey("sentence")}\u0000${sentenceKey(sentence)}`,
+    ]),
+  );
+  installZotero(true);
+  const confirm = installConfirm(true);
+  vi.mocked(saveAttachmentState).mockClear();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+
+  expect(await startPreprocess(42)).toEqual({
+    status: "done",
+    done: 2,
+    failed: 0,
+  });
+  expect(confirm).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(saveAttachmentState).toHaveBeenCalledWith(
+    expect.objectContaining({ state: "done", total: 2, done: 2 }),
+  );
+});
 
 it("matches the actual POST body and connects each attempt to its batch error", async () => {
   vi.useFakeTimers();

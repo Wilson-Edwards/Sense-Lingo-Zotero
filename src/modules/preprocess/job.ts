@@ -38,8 +38,10 @@ import {
   buildSentenceBatchUser,
   canBatch,
   canShareSentences,
+  chunkEnd,
   chunkItems,
   countAnswerLines,
+  countChunks,
   groupItemsBySentence,
   parseBatchOutputItems,
   type BatchItemFailure,
@@ -312,7 +314,9 @@ class PreprocessJob {
   /** Items already written or given up, so a retry cannot count twice. */
   private readonly settledItems = new Set<string>();
   private readonly stats = createStats();
-  private readonly queued: JobItem[] = [];
+  /** Ordered work list plus a cursor, so a chunk never rescans the rest. */
+  private queued: JobItem[] = [];
+  private queueCursor = 0;
   private readonly jobId = Date.now();
   private batchSequence = 0;
 
@@ -434,10 +438,6 @@ class PreprocessJob {
       return { status: "done", done: 0, failed: 0 };
     }
 
-    if (this.confirmFirst && !this.confirm()) {
-      return { status: "not-started", reason: "declined" };
-    }
-
     const db = await getCacheDb();
     if (!db) {
       this.notifyError(getString("prefetch-no-db"));
@@ -446,7 +446,6 @@ class PreprocessJob {
 
     this.bookChars = textLength(sections);
     this.signature = await this.signatureOf(this.bookChars);
-    this.openProgress();
     const planned = this.total;
     const existing = await existingEntryKeys({
       attachmentID: this.attachmentItemID,
@@ -460,6 +459,36 @@ class PreprocessJob {
     // click-time rows (and rows of words this sampling plan skipped), which made
     // the progress look complete before the job had translated anything.
     this.doneCount = planned - pending.length;
+
+    if (!pending.length) {
+      // Everything is already cached: no confirmation and no request at all,
+      // but still show the usual summary so the menu action is not silent.
+      this.openProgress();
+      await this.finish("done");
+      return { status: "done", done: this.doneCount, failed: this.failedCount };
+    }
+
+    // The preview is read-only and runs after the cache lookup, so it shows the
+    // real hits and the missing items' chunk count. No task state is written and
+    // no probe request is sent before the user agrees.
+    if (
+      this.confirmFirst &&
+      !this.confirm({
+        planned,
+        existing: this.doneCount,
+        pending: pending.length,
+        requests: this.estimateRequests(
+          pending,
+          this.batchEnabled &&
+            this.shareSentencePreference &&
+            canShareSentences(this.userTemplate),
+        ),
+      })
+    ) {
+      return { status: "not-started", reason: "declined" };
+    }
+
+    this.openProgress();
 
     await saveAttachmentState({
       attachmentID: this.attachmentItemID,
@@ -482,11 +511,6 @@ class PreprocessJob {
       batch: this.batchEnabled,
       shareSentences: this.shareSentencePreference,
     });
-
-    if (!pending.length) {
-      await this.finish("done");
-      return { status: "done", done: this.doneCount, failed: this.failedCount };
-    }
 
     let processing = pending;
     if (this.batchEnabled) {
@@ -628,14 +652,37 @@ class PreprocessJob {
 
   // --------------------------------------------------------------- interaction
 
-  private confirm(): boolean {
-    const batchSize = Math.max(1, getNumberPref("prefetchBatchSize", 12));
-    const requests = this.batchEnabled
-      ? Math.ceil(this.total / batchSize)
-      : this.total;
+  /**
+   * Request count for the missing items only, with the configured batch size.
+   *
+   * Shrinking after a truncated answer, retries and the line-count probe can
+   * only add requests, so this is a floor and the message says so.
+   */
+  private estimateRequests(
+    items: readonly JobItem[],
+    shareSentences: boolean,
+  ): number {
+    if (!this.batchEnabled) {
+      return items.length;
+    }
+    return countChunks(shareSentences ? groupItemsBySentence(items) : items, {
+      maxItems: this.configuredBatchSize,
+      maxChars: BATCH_MAX_CHARS,
+      sharedSentences: shareSentences,
+    });
+  }
+
+  private confirm(counts: {
+    planned: number;
+    existing: number;
+    pending: number;
+    requests: number;
+  }): boolean {
     const message = getString("prefetch-confirm", {
-      entries: String(this.total),
-      requests: String(requests),
+      planned: String(counts.planned),
+      existing: String(counts.existing),
+      pending: String(counts.pending),
+      requests: String(counts.requests),
     });
     try {
       return Zotero.getMainWindow().confirm(message);
@@ -1219,7 +1266,7 @@ class PreprocessJob {
     };
     const workers = Math.min(
       this.configuredConcurrency,
-      Math.max(1, this.queued.length),
+      Math.max(1, this.queued.length - this.queueCursor),
     );
     await Promise.all(Array.from({ length: workers }, worker));
   }
@@ -1228,24 +1275,33 @@ class PreprocessJob {
    * Pull the next chunk with the *current* batch size.
    *
    * A fixed chunk list could not shrink after a truncated answer, so the queue
-   * is chunked lazily: `currentBatchSize` is read for every request.
+   * is chunked lazily: `currentBatchSize` is read for every request. The cursor
+   * only walks the next chunk instead of re-chunking every remaining item.
    */
   private takeChunk(): JobItem[] {
-    if (!this.queued.length) {
+    if (this.queueCursor >= this.queued.length) {
       return [];
     }
-    const [first] = chunkItems(this.queued, {
+    const end = chunkEnd(this.queued, this.queueCursor, {
       maxItems: this.currentBatchSize,
       maxChars: BATCH_MAX_CHARS,
       sharedSentences: this.shareSentenceBatches,
     });
-    this.queued.splice(0, first.length);
-    return first;
+    const chunk = this.queued.slice(this.queueCursor, end);
+    this.queueCursor = end;
+    return chunk;
   }
 
+  /**
+   * Replace the queue and rewind the cursor.
+   *
+   * The array is assigned, never spread into `splice(...)`: a full-book plan has
+   * six figures of items and a call with that many arguments can exceed the
+   * runtime's argument limit.
+   */
   private buildQueue(items: readonly JobItem[], shareSentences: boolean): void {
-    const ordered = shareSentences ? groupItemsBySentence(items) : items;
-    this.queued.splice(0, this.queued.length, ...ordered);
+    this.queued = shareSentences ? groupItemsBySentence(items) : items.slice();
+    this.queueCursor = 0;
   }
 
   /**
