@@ -150,6 +150,11 @@ describe("buildBatchSystem", () => {
     expect(system).toContain("3 line(s)");
   });
 
+  it("asks the batch to keep the phonetic labels", () => {
+    expect(buildBatchSystem("BASE", 3)).toContain("美式音标");
+    expect(buildBatchSystem("BASE", 1)).not.toContain("美式音标");
+  });
+
   it("adapts to a one-line template", () => {
     const system = buildBatchSystem("BASE", 1);
     expect(system).toContain("1 line(s)");
@@ -306,6 +311,39 @@ describe("parseBatchOutputItems", () => {
     expect(parsed.translations[0]).toContain("减轻");
     expect(parsed.translations[1]).toBeNull();
     expect(parsed.failures).toEqual([{ reason: "INVALID_US_IPA", item: 2 }]);
+  });
+
+  it("restores the labels when a block keeps only bare transcriptions", () => {
+    const raw = [
+      "[[1]]",
+      "减轻（v.）",
+      "/əˈvɔɪd/",
+      "/əˈvɔɪd/",
+      "[[2]]",
+      "提出（v.）",
+      "/rɪˈzʌlt/",
+      "/rɪˈzʌlt/",
+    ].join("\n");
+    const parsed = parseBatchOutputItems(raw, 2, 3);
+    expect(parsed.failures).toEqual([]);
+    expect(parsed.translations).toEqual([
+      "减轻（v.）\n美式音标：/əˈvɔɪd/\n英式音标：/əˈvɔɪd/",
+      "提出（v.）\n美式音标：/rɪˈzʌlt/\n英式音标：/rɪˈzʌlt/",
+    ]);
+  });
+
+  it("keeps the strict check when only one label survived", () => {
+    const raw = "[[1]]\n减轻（v.）\n美式音标：/x/\n/x/";
+    expect(parseBatchOutputItems(raw, 1, 3).failures).toEqual([
+      { reason: "MISSING_UK_LABEL", item: 1 },
+    ]);
+  });
+
+  it("rejects a bare pair when a line is not a transcription", () => {
+    const raw = "[[1]]\n减轻（v.）\n无\n/x/";
+    expect(parseBatchOutputItems(raw, 1, 3).failures).toEqual([
+      { reason: "INVALID_US_IPA", item: 1 },
+    ]);
   });
 
   it("keeps the complete prefix of a truncated answer", () => {

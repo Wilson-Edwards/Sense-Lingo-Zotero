@@ -122,7 +122,8 @@ unzip -p .scaffold/build/sense-lingo.xpi manifest.json | grep strict_
 - `MARKER_COUNT` 或 `MARKER_ORDER` 表示编号数量或顺序异常。对照 `expectedItems`、
   `actualItems` 和 `actualMarker`。此时 `failedItem` 是从 1 开始的首个不匹配位置。
 - `LINE_COUNT` 表示词条行数异常。对照 `expectedLines`、`rawLines` 和 `normalizedLines`。
-  `MISSING_US_LABEL`、`MISSING_UK_LABEL` 表示音标标签缺失或位置不对。
+  两个音标行都没有中文标签、但各自是 `/.../` 裸音标时会被接受并补回标签，不再算失败；
+  `MISSING_US_LABEL`、`MISSING_UK_LABEL` 只表示一行有标签、另一行缺失或位置不对。
   `INVALID_US_IPA`、`INVALID_UK_IPA` 表示对应行缺少斜杠包裹的转写。
 - `INVALID_JSON`、`INVALID_RESPONSE`、`NO_CHOICE`、`EMPTY_CONTENT` 表示上游响应无法解析或没有可用正文。
   若 `finishReason` 为 `length`，检查输出是否被截断。未返回的结束原因和输出 token 数记为 `null`。

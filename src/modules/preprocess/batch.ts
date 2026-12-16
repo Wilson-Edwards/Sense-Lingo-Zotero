@@ -146,6 +146,11 @@ export function buildBatchSystem(
   sharedSentences = false,
 ): string {
   const lines = Math.max(1, Math.floor(expectedLines) || 1);
+  // Only a template that answers with phonetic lines has labels to keep.
+  const labelRule =
+    lines >= 3
+      ? "\n- Keep every label a single-item line carries, such as 美式音标： and\n  英式音标：. Never answer a labeled line with a bare /ipa/."
+      : "";
   const example = [
     "[[1]]",
     "<line 1 of item 1>",
@@ -170,7 +175,7 @@ Rules:
 - Emit one block per item, in the given order. The marker line is exactly
   [[n]] and contains nothing else.
 - Each block has exactly ${lines} line(s), the same shape as a single-item
-  answer. Never add or drop a line because of what the item is.
+  answer. Never add or drop a line because of what the item is.${labelRule}
 - No blank lines, no numbering inside a block, no preamble, no commentary.
 - Never merge or split items. A proper noun still gets all lines.
 - Output plain text only.`;
@@ -201,6 +206,16 @@ export function countAnswerLines(answer: string): number {
 }
 
 const PHONETIC_RE = /\/[^/\n]+\//;
+const US_LABEL = "美式音标";
+const UK_LABEL = "英式音标";
+/**
+ * A line that is nothing but one slash-wrapped transcription.
+ *
+ * Batches routinely return `/əv/` instead of `美式音标：/əv/`: the content is
+ * complete and correctly ordered, only the Chinese label is gone. Requiring the
+ * label rejected such a block and sent the whole book through single requests.
+ */
+const BARE_PHONETIC_RE = /^\/[^/]+\/$/;
 
 /** Structural information only. Never include a word, sentence or response text. */
 export interface BatchParseFailure {
@@ -267,6 +282,12 @@ export interface BatchParseResult {
  * have gaps: a truncated answer then keeps its complete leading blocks and only
  * the missing items are retried. Out-of-order, duplicated or out-of-range
  * markers are rejected as a whole, because no block can be attributed safely.
+ *
+ * A three-line block whose phonetic lines lost their `美式音标：` / `英式音标：`
+ * labels is accepted when both lines are still bare `/ipa/` transcriptions, and
+ * the labels are restored. Models drop the labels far more often in batches than
+ * they produce a wrong transcription, and rejecting those blocks is what kept
+ * whole books on one request per word.
  */
 export function parseBatchOutputItems(
   raw: string,
@@ -363,21 +384,42 @@ export function parseBatchOutputItems(
       continue;
     }
     if (expected === 3) {
-      if (!blockLines[1].includes("美式音标")) {
-        failures.push({ reason: "MISSING_US_LABEL", item });
-        continue;
-      }
-      if (!PHONETIC_RE.test(blockLines[1])) {
+      const usLine = blockLines[1];
+      const ukLine = blockLines[2];
+      const usLabeled = usLine.includes(US_LABEL);
+      const ukLabeled = ukLine.includes(UK_LABEL);
+      if (usLabeled || ukLabeled) {
+        // At least one label survived: keep the position-aware checks, so a
+        // swapped or half-labeled block is rejected instead of being stored
+        // under the wrong word.
+        if (!usLabeled) {
+          failures.push({ reason: "MISSING_US_LABEL", item });
+          continue;
+        }
+        if (!PHONETIC_RE.test(usLine)) {
+          failures.push({ reason: "INVALID_US_IPA", item });
+          continue;
+        }
+        if (!ukLabeled) {
+          failures.push({ reason: "MISSING_UK_LABEL", item });
+          continue;
+        }
+        if (!PHONETIC_RE.test(ukLine)) {
+          failures.push({ reason: "INVALID_UK_IPA", item });
+          continue;
+        }
+      } else if (!BARE_PHONETIC_RE.test(usLine)) {
         failures.push({ reason: "INVALID_US_IPA", item });
         continue;
-      }
-      if (!blockLines[2].includes("英式音标")) {
-        failures.push({ reason: "MISSING_UK_LABEL", item });
-        continue;
-      }
-      if (!PHONETIC_RE.test(blockLines[2])) {
+      } else if (!BARE_PHONETIC_RE.test(ukLine)) {
         failures.push({ reason: "INVALID_UK_IPA", item });
         continue;
+      } else {
+        // Both lines are bare transcriptions: the answer has every line in the
+        // right place, only the Chinese labels are gone. Accept it and put the
+        // labels back, because the popup and the cache expect them.
+        blockLines[1] = `${US_LABEL}：${usLine}`;
+        blockLines[2] = `${UK_LABEL}：${ukLine}`;
       }
     }
     const normalized = normalizeWordTranslation(blockLines.join("\n"));

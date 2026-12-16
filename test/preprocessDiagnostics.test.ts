@@ -3,6 +3,7 @@ import { startPreprocess } from "../src/modules/preprocess/job";
 import { getEpubSections } from "../src/modules/reader/textSource";
 import {
   existingEntryKeys,
+  putEntries,
   saveAttachmentState,
 } from "../src/modules/cache/db";
 import { sentenceKey, wordKey } from "../src/modules/cache/keys";
@@ -380,6 +381,41 @@ it("grows a degraded batch back to two items after enough single successes", asy
     recoveryProbes: 1,
     splitBatches: 1,
   });
+});
+
+it("accepts a batch that drops the phonetic labels and stores them restored", async () => {
+  const lines = installZotero(false, { prefetchDelayMs: 0 });
+  const reply = [
+    "[[1]]",
+    "一（num.）",
+    "/wʌn/",
+    "/wʌn/",
+    "[[2]]",
+    "二（num.）",
+    "/tuː/",
+    "/tuː/",
+  ].join("\n");
+  const fetch = vi.fn(async () => completion(reply));
+  vi.stubGlobal("fetch", fetch);
+  vi.mocked(putEntries).mockClear();
+
+  expect(await startPreprocess(42, { confirm: false })).toEqual({
+    status: "done",
+    done: 2,
+    failed: 0,
+  });
+  // One batch, no shrink and no single fallback: this is the saving.
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const saved = vi
+    .mocked(putEntries)
+    .mock.calls.at(-1)![0] as unknown as Array<{
+    translation: string;
+  }>;
+  expect(saved.map((row) => row.translation)).toEqual([
+    "一（num.）\n美式音标：/wʌn/\n英式音标：/wʌn/",
+    "二（num.）\n美式音标：/tuː/\n英式音标：/tuː/",
+  ]);
+  expect(lines.join("\n")).not.toContain("batch parse failed");
 });
 
 it("identifies a retryable HTTP failure separately from parsing", async () => {
