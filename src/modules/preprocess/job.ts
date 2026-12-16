@@ -7,7 +7,7 @@
  * serialized write queue keeps an interrupted run consistent and resumable.
  */
 
-import { chatCompletion, LlmError } from "../llm/client";
+import { chatCompletion, LlmError, type ChatResult } from "../llm/client";
 import { normalizeWordTranslation } from "../llm/format";
 import { isConfigured } from "../llm/providers";
 import { getProfile } from "../llm/prompt";
@@ -41,7 +41,9 @@ import {
   chunkItems,
   countAnswerLines,
   groupItemsBySentence,
-  parseBatchOutput,
+  parseBatchOutputItems,
+  type BatchItemFailure,
+  type BatchParseFailure,
 } from "./batch";
 import {
   extractCandidates,
@@ -70,6 +72,26 @@ const WRITE_SAVE_WINDOW_MS = 1000;
 const MAX_REQUEST_ATTEMPTS = 3;
 /** Stop instead of burning tokens on a provider that keeps failing per item. */
 const MAX_CONSECUTIVE_FAILURES = 3;
+/**
+ * One word may be retried across a shared envelope, the standard envelope,
+ * batch splits and a single request, but the total number of
+ * logical attempts stays bounded. Eight covers halving the largest configured
+ * batch (100 → 50 → 25 → 13 → 7 → 4 → 2 → 1) before the single-item attempt.
+ */
+const MAX_ITEM_ATTEMPTS = 8;
+/** Shared-context batches that must fail in a row before a cooldown. */
+const SHARED_FAILURE_LIMIT = 3;
+/** Longer than one request window, so in-flight work drains first. */
+const SHARED_COOLDOWN_MS = 60_000;
+/** Items in the small batch that tests sharing after a cooldown. */
+const SHARED_PROBE_ITEMS = 2;
+/** Successful batches needed before the batch size grows by one item. */
+const BATCH_RECOVERY_STREAK = 5;
+/** Successful requests needed before the concurrency cap grows by one. */
+const CONCURRENCY_RECOVERY_STREAK = 10;
+const SLOT_POLL_MS = 100;
+/** A local write is retried before the model is ever asked again. */
+const MAX_WRITE_ATTEMPTS = 2;
 
 interface JobItem {
   word: string;
@@ -78,6 +100,97 @@ interface JobItem {
   sentenceKey: string;
   /** The single-item user message for this word. */
   userPrompt: string;
+}
+
+type EnvelopeMode = "shared" | "standard";
+
+/** How one chunk is sent and parsed. */
+interface ChunkRoute {
+  /** One shared `Sentence` block, or one rendered prompt per item. */
+  envelope: EnvelopeMode;
+  /** This is the small batch that tests a cooled-down shared envelope. */
+  probe: boolean;
+}
+
+interface ChunkItemFailure {
+  reason: BatchItemFailure["reason"];
+  /** One-based position inside the chunk. */
+  item: number;
+  rawLines?: number;
+  normalizedLines?: number;
+}
+
+interface BatchOutcome {
+  /** Parsed translation per chunk item; `null` when the item was rejected. */
+  translations: Array<string | null>;
+  failures: ChunkItemFailure[];
+  /** No item could be attributed (unusable markers or answer). */
+  fatal: boolean;
+}
+
+type RequestResult = ChatResult & { attempt: number; maxTokens: number };
+
+interface BatchLogContext {
+  attachment: number;
+  jobId: number;
+  batchId: string;
+  parentBatchId?: string;
+  sharedSentences: boolean;
+  expectedItems: number;
+  expectedLines: number;
+  splitDepth: number;
+  probe: boolean;
+}
+
+/** Numbers only: never a word, sentence, prompt or translation. */
+interface PreprocessStats {
+  startedAt: number;
+  requests: number;
+  failures: number;
+  retries: number;
+  usageResponses: number;
+  usageMissing: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedPromptTokens: number;
+  reasoningTokens: number;
+  sharedBatches: number;
+  standardBatches: number;
+  probeRequests: number;
+  singleRequests: number;
+  parseFailures: number;
+  partialBatches: number;
+  sharedFallbacks: number;
+  splitBatches: number;
+  written: number;
+  rejectedItems: number;
+}
+
+function createStats(): PreprocessStats {
+  return {
+    startedAt: Date.now(),
+    requests: 0,
+    failures: 0,
+    retries: 0,
+    usageResponses: 0,
+    usageMissing: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    cachedPromptTokens: 0,
+    reasoningTokens: 0,
+    sharedBatches: 0,
+    standardBatches: 0,
+    probeRequests: 0,
+    singleRequests: 0,
+    parseFailures: 0,
+    partialBatches: 0,
+    sharedFallbacks: 0,
+    splitBatches: 0,
+    written: 0,
+    rejectedItems: 0,
+  };
 }
 
 export interface PreprocessOptions {
@@ -167,15 +280,41 @@ class PreprocessJob {
   private stoppedReason: string | null = null;
 
   private settings: PluginSettings | null = null;
+  /** Raw system template, also what `promptHash` must keep hashing. */
   private systemTemplate = "";
   private userTemplate = "";
   private targetLang = "zh-CN";
+  private sourceLang = "auto";
   private profileId = "word";
   private itemTitle = "";
   private promptSignature = "";
   private batchEnabled = false;
+  /** User preference: share one sentence across its words in a batch. */
+  private shareSentencePreference = true;
+  /** Active envelope; temporarily disabled after repeated parse failures. */
   private shareSentenceBatches = false;
+  private sharedDisabledUntil = 0;
+  private sharedProbePending = false;
+  private consecutiveSharedFailures = 0;
   private expectedLines = 0;
+  /** Configured items per request, and the currently effective (shrinking) one. */
+  private configuredBatchSize = 12;
+  private currentBatchSize = 12;
+  private batchSuccessStreak = 0;
+  private configuredConcurrency = 2;
+  private concurrencyLimit = 2;
+  private activeChunks = 0;
+  /** Shared "no request may start before" timestamp for 429 / 5xx backoff. */
+  private cooldownUntil = 0;
+  private successStreak = 0;
+  /** Logical attempts per word+sentence, across every route. */
+  private readonly itemAttempts = new Map<string, number>();
+  /** Items already written or given up, so a retry cannot count twice. */
+  private readonly settledItems = new Set<string>();
+  private readonly stats = createStats();
+  private readonly queued: JobItem[] = [];
+  private readonly jobId = Date.now();
+  private batchSequence = 0;
 
   private total = 0;
   private doneCount = 0;
@@ -251,15 +390,29 @@ class PreprocessJob {
     this.systemTemplate = profile.profile.system;
     this.userTemplate = profile.profile.user;
     this.targetLang = settings.targetLang;
+    this.sourceLang = settings.sourceLang;
     this.profileId = profile.profileId;
     this.promptSignature = promptHash(
       this.systemTemplate,
       this.userTemplate,
       this.targetLang,
     );
+    this.configuredBatchSize = Math.max(
+      1,
+      getNumberPref("prefetchBatchSize", 12),
+    );
+    this.configuredConcurrency = Math.max(
+      1,
+      Math.min(8, getNumberPref("prefetchConcurrency", 2)),
+    );
+    this.concurrencyLimit = this.configuredConcurrency;
     this.batchEnabled =
-      getNumberPref("prefetchBatchSize", 12) > 1 &&
-      canBatch(this.systemTemplate);
+      this.configuredBatchSize > 1 && canBatch(this.systemTemplate);
+    this.currentBatchSize = this.batchEnabled ? this.configuredBatchSize : 1;
+    this.shareSentencePreference = getBooleanPref(
+      "prefetchShareSentences",
+      true,
+    );
 
     const item = this.readAttachment();
     if (!item) {
@@ -300,10 +453,13 @@ class PreprocessJob {
       promptHash: this.promptSignature,
       targetLang: this.targetLang,
     });
-    this.doneCount = Math.min(existing.size, planned);
-    let pending = items.filter(
+    const pending = items.filter(
       (entry) => !existing.has(`${entry.wordKey}\u0000${entry.sentenceKey}`),
     );
+    // Count only candidates that actually exist. `existing` can also contain
+    // click-time rows (and rows of words this sampling plan skipped), which made
+    // the progress look complete before the job had translated anything.
+    this.doneCount = planned - pending.length;
 
     await saveAttachmentState({
       attachmentID: this.attachmentItemID,
@@ -318,11 +474,13 @@ class PreprocessJob {
     emitProgress();
 
     log("preprocess job", {
+      jobId: this.jobId,
       attachment: this.attachmentItemID,
       provider: settings.prefetchProvider.provider,
       planned,
       pending: pending.length,
       batch: this.batchEnabled,
+      shareSentences: this.shareSentencePreference,
     });
 
     if (!pending.length) {
@@ -330,19 +488,21 @@ class PreprocessJob {
       return { status: "done", done: this.doneCount, failed: this.failedCount };
     }
 
+    let processing = pending;
     if (this.batchEnabled) {
-      const probe = await this.probeExpectedLines(pending[0]);
+      const probe = await this.probeExpectedLines(processing[0]);
       if (!probe?.lines) {
         this.batchEnabled = false;
+        this.currentBatchSize = 1;
         warn("batching disabled: the template's line count is unstable");
       } else {
         this.expectedLines = probe.lines;
         if (probe.translation) {
           await this.write(
-            [pending[0]],
+            [processing[0]],
             [normalizeWordTranslation(probe.translation)],
           );
-          pending = pending.slice(1);
+          processing = processing.slice(1);
         }
       }
     }
@@ -356,17 +516,14 @@ class PreprocessJob {
       };
     }
 
-    const shareSentences = canShareSentences(this.userTemplate);
+    const shareSentences =
+      this.batchEnabled &&
+      this.shareSentencePreference &&
+      canShareSentences(this.userTemplate);
     this.shareSentenceBatches = shareSentences;
-    const chunks = this.batchEnabled
-      ? chunkItems(shareSentences ? groupItemsBySentence(pending) : pending, {
-          maxItems: getNumberPref("prefetchBatchSize", 12),
-          maxChars: BATCH_MAX_CHARS,
-          sharedSentences: shareSentences,
-        })
-      : pending.map((entry) => [entry]);
+    this.buildQueue(processing, shareSentences);
 
-    await this.runChunks(chunks);
+    await this.runQueue();
     await this.finish(this.cancelled || this.stoppedReason ? "paused" : "done");
     if (this.cancelled) {
       return {
@@ -427,18 +584,31 @@ class PreprocessJob {
       wordKey: candidate.wordKey,
       sentence: candidate.sentence,
       sentenceKey: candidate.sentenceKey,
-      userPrompt: renderPrompt(this.userTemplate, {
-        text: candidate.word,
-        word: candidate.word,
-        sentence: candidate.sentence,
-        prevSentence: "",
-        nextSentence: "",
-        targetLang: this.targetLang,
-        sourceLang: settings.sourceLang,
-        selectionType: "word",
-        itemTitle: this.itemTitle,
-      }),
+      userPrompt: renderPrompt(
+        this.userTemplate,
+        this.promptVars(candidate.word, candidate.sentence),
+      ),
     }));
+  }
+
+  /** Variables for one word; unknown `{tokens}` stay untouched. */
+  private promptVars(word: string, sentence: string): Record<string, string> {
+    return {
+      text: word,
+      word,
+      sentence,
+      prevSentence: "",
+      nextSentence: "",
+      targetLang: this.targetLang,
+      sourceLang: this.sourceLang,
+      selectionType: "word",
+      itemTitle: this.itemTitle,
+    };
+  }
+
+  /** Render the system prompt for one item, or an empty per-item context. */
+  private renderSystem(word = "", sentence = ""): string {
+    return renderPrompt(this.systemTemplate, this.promptVars(word, sentence));
   }
 
   private async signatureOf(length: number): Promise<string> {
@@ -563,7 +733,60 @@ class PreprocessJob {
       // Nothing to do when the window is gone.
     }
     log("preprocess finished", state, summary);
+    this.logUsageSummary(state);
     emitProgress();
+  }
+
+  /**
+   * One aggregate line with numbers only.
+   *
+   * It answers "what did this run cost and where did it spend extra requests"
+   * without ever containing a word, a sentence, a prompt or a translation.
+   */
+  private logUsageSummary(state: "done" | "paused" | "failed"): void {
+    const stats = this.stats;
+    const responses = stats.usageResponses + stats.usageMissing;
+    const totalTokens =
+      stats.totalTokens || stats.promptTokens + stats.completionTokens;
+    const envelopeBatches = stats.sharedBatches + stats.standardBatches;
+    const ratio = (value: number, base: number): number | null =>
+      base ? Number((value / base).toFixed(3)) : null;
+    log("preprocess usage summary", {
+      jobId: this.jobId,
+      attachment: this.attachmentItemID,
+      state,
+      planned: this.total,
+      done: this.doneCount,
+      failed: this.failedCount,
+      written: stats.written,
+      elapsedMs: Date.now() - stats.startedAt,
+      requests: stats.requests,
+      retries: stats.retries,
+      retryShare: ratio(stats.retries, stats.requests),
+      requestFailures: stats.failures,
+      usageResponses: stats.usageResponses,
+      usageMissing: stats.usageMissing,
+      usageCoverage: ratio(stats.usageResponses, responses),
+      promptTokens: stats.promptTokens,
+      completionTokens: stats.completionTokens,
+      totalTokens,
+      cachedPromptTokens: stats.cachedPromptTokens,
+      reasoningTokens: stats.reasoningTokens,
+      tokensPer1000Written: stats.written
+        ? Math.round((totalTokens / stats.written) * 1000)
+        : null,
+      sharedBatches: stats.sharedBatches,
+      standardBatches: stats.standardBatches,
+      sharedCoverage: ratio(stats.sharedBatches, envelopeBatches),
+      probeRequests: stats.probeRequests,
+      singleRequests: stats.singleRequests,
+      singleFallbackRatio: ratio(stats.singleRequests, stats.requests),
+      parseFailures: stats.parseFailures,
+      partialBatches: stats.partialBatches,
+      rejectedItems: stats.rejectedItems,
+      sharedFallbacks: stats.sharedFallbacks,
+      splitBatches: stats.splitBatches,
+    });
   }
 
   // -------------------------------------------------------------------- batching
@@ -578,7 +801,8 @@ class PreprocessJob {
       return { lines: stored };
     }
     try {
-      const result = await this.requestSingle(sample);
+      this.recordItemAttempts([sample]);
+      const result = await this.requestSingle(sample, "probe");
       const lines = countAnswerLines(result);
       if (lines > 0) {
         await setMeta(key, String(lines));
@@ -627,35 +851,109 @@ class PreprocessJob {
   private async requestWithRetry(
     maxTokens: number,
     messages: Parameters<typeof chatCompletion>[0]["messages"],
-    timeoutMs?: number,
+    items: readonly JobItem[],
+    mode: "probe" | "single" | BatchLogContext,
   ) {
+    const batch = typeof mode === "string" ? undefined : mode;
+    const context = batch ?? {
+      attachment: this.attachmentItemID,
+      batchId: this.nextBatchId(),
+    };
+    const timeoutMs = batch ? this.batchTimeout(items.length) : undefined;
     const attempts = MAX_REQUEST_ATTEMPTS;
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      const config = this.providerConfig(
+        maxTokens * 2 ** (attempt - 1),
+        attempt === attempts,
+      );
       try {
         await this.limiter.wait(this.abortController?.signal);
-        return await chatCompletion({
-          config: this.providerConfig(
-            maxTokens * 2 ** (attempt - 1),
-            attempt === attempts,
-          ),
+        // A 429 or a 5xx pauses every worker, not only this request.
+        await this.waitForCooldown();
+        if (this.cancelled) {
+          throw new LlmError("ABORTED", "Request was cancelled");
+        }
+        this.stats.requests += 1;
+        if (attempt > 1) {
+          this.stats.retries += 1;
+        }
+        const response = await chatCompletion({
+          config,
           messages,
+          requestLog: getBooleanPref("debug", true)
+            ? {
+                label: "preprocess request",
+                context: {
+                  ...context,
+                  attempt,
+                  mode: batch ? "batch" : mode,
+                  items: items.map(({ word, sentence }, index) => ({
+                    item: index + 1,
+                    word,
+                    sentence,
+                  })),
+                },
+              }
+            : undefined,
           timeoutMs,
           signal: this.abortController?.signal,
         });
+        this.noteRequestSuccess();
+        this.recordUsage(response);
+        this.logRequestUsage(batch, mode, config, items, attempt, response);
+        return { ...response, attempt, maxTokens: config.maxTokens };
       } catch (e) {
         lastError = e;
-        if (!isRetryableError(e) || this.cancelled || attempt === attempts) {
-          throw e;
+        this.stats.failures += 1;
+        this.recordErrorUsage(e);
+        if (e instanceof LlmError && e.status === 429) {
+          this.noteRateLimit();
         }
-        const wait = Math.max(
-          retryDelay(attempt),
-          e instanceof LlmError ? (e.retryAfterMs ?? 0) : 0,
-        );
-        warn(
-          `request failed (attempt ${attempt}/${attempts}), retrying in ${wait}ms`,
-          describeError(e),
-        );
+        const retry =
+          isRetryableError(e) && !this.cancelled && attempt < attempts;
+        const wait = retry
+          ? Math.max(
+              retryDelay(attempt),
+              e instanceof LlmError ? (e.retryAfterMs ?? 0) : 0,
+            )
+          : undefined;
+        if (wait !== undefined) {
+          // Everyone waits for the same moment instead of retrying together.
+          this.blockAllUntil(wait);
+        }
+        if (batch && e instanceof LlmError && !isCancelledError(e)) {
+          // Never log e.detail here: malformed JSON can contain the raw reply.
+          warn(
+            isBatchParseError(e)
+              ? "batch parse failed"
+              : "batch request failed",
+            {
+              ...batch,
+              provider: config.provider,
+              model: config.model,
+              attempt,
+              maxTokens: config.maxTokens,
+              code: e.code,
+              reason: e.responseIssue ?? e.code,
+              status: e.status,
+              finishReason: e.completion?.finishReason ?? null,
+              completionTokens:
+                e.completion?.usage?.completionTokens ??
+                e.completion?.completionTokens ??
+                null,
+              promptTokens: e.completion?.usage?.promptTokens ?? null,
+              retryInMs: wait,
+            },
+          );
+        }
+        if (wait === undefined) throw e;
+        if (!batch) {
+          warn(
+            `request failed (attempt ${attempt}/${attempts}), retrying in ${wait}ms`,
+            describeError(e),
+          );
+        }
         await abortableSleep(wait, this.abortController?.signal);
       }
     }
@@ -663,44 +961,227 @@ class PreprocessJob {
   }
 
   /** One single-item request; used for probes and for the fallback path. */
-  private async requestSingle(item: JobItem): Promise<string> {
-    const response = await this.requestWithRetry(MIN_REQUEST_TOKENS, [
-      { role: "system", content: this.systemTemplate },
-      { role: "user", content: item.userPrompt },
-    ]);
-    return response.content;
-  }
-
-  /**
-   * One batch request. A parse failure is `null` (the caller retries in
-   * halves); an empty answer is a parse failure too. Everything else (auth,
-   * network, rate limit) propagates after the retries.
-   */
-  private async requestBatch(
-    items: readonly JobItem[],
-    shareSentences: boolean,
-  ): Promise<string[] | null> {
+  private async requestSingle(
+    item: JobItem,
+    mode: "probe" | "single" = "single",
+  ): Promise<string> {
+    if (mode === "probe") {
+      this.stats.probeRequests += 1;
+    } else {
+      this.stats.singleRequests += 1;
+    }
     const response = await this.requestWithRetry(
-      Math.max(MIN_REQUEST_TOKENS, BATCH_TOKENS_PER_ITEM * items.length),
+      MIN_REQUEST_TOKENS,
       [
         {
           role: "system",
-          content: buildBatchSystem(
-            this.systemTemplate,
-            this.expectedLines,
-            shareSentences,
-          ),
+          content: this.renderSystem(item.word, item.sentence),
         },
-        {
-          role: "user",
-          content: shareSentences
-            ? buildSentenceBatchUser(items)
-            : buildBatchUser(items.map((item) => item.userPrompt)),
-        },
+        { role: "user", content: item.userPrompt },
       ],
-      this.batchTimeout(items.length),
+      [item],
+      mode,
     );
-    return parseBatchOutput(response.content, items.length, this.expectedLines);
+    return response.content;
+  }
+
+  private nextBatchId(): string {
+    return `${this.jobId}-${++this.batchSequence}`;
+  }
+
+  /** Per-request usage and timing; identifiers and numbers only. */
+  private logRequestUsage(
+    batch: BatchLogContext | undefined,
+    mode: "probe" | "single" | BatchLogContext,
+    config: { model: string },
+    items: readonly JobItem[],
+    attempt: number,
+    response: ChatResult,
+  ): void {
+    const usage = response.usage;
+    log("preprocess usage", {
+      jobId: this.jobId,
+      batchId: batch?.batchId ?? null,
+      parentBatchId: batch?.parentBatchId ?? null,
+      attempt,
+      mode: batch ? "batch" : mode,
+      envelope: batch ? (batch.sharedSentences ? "shared" : "standard") : null,
+      probe: batch?.probe ?? false,
+      model: config.model,
+      items: items.length,
+      sentences: new Set(items.map((item) => item.sentence)).size,
+      elapsedMs: response.elapsedMs,
+      finishReason: response.finishReason ?? null,
+      promptTokens: usage?.promptTokens ?? null,
+      completionTokens:
+        usage?.completionTokens ?? response.completionTokens ?? null,
+      totalTokens: usage?.totalTokens ?? null,
+      cachedPromptTokens: usage?.cachedPromptTokens ?? null,
+      reasoningTokens: usage?.reasoningTokens ?? null,
+    });
+  }
+
+  /** Usage is unknown, not zero, when the provider omits it. */
+  private recordUsage(response: ChatResult): void {
+    if (!response.usage) {
+      this.stats.usageMissing += 1;
+      return;
+    }
+    this.addUsage(response.usage);
+  }
+
+  private recordErrorUsage(error: unknown): void {
+    if (error instanceof LlmError && error.completion?.usage) {
+      this.addUsage(error.completion.usage);
+      return;
+    }
+    this.stats.usageMissing += 1;
+  }
+
+  private addUsage(usage: NonNullable<ChatResult["usage"]>): void {
+    this.stats.usageResponses += 1;
+    this.stats.promptTokens += usage.promptTokens ?? 0;
+    this.stats.completionTokens += usage.completionTokens ?? 0;
+    this.stats.totalTokens += usage.totalTokens ?? 0;
+    this.stats.cachedPromptTokens += usage.cachedPromptTokens ?? 0;
+    this.stats.reasoningTokens += usage.reasoningTokens ?? 0;
+  }
+
+  private noteRequestSuccess(): void {
+    this.successStreak += 1;
+    if (this.successStreak < CONCURRENCY_RECOVERY_STREAK) {
+      return;
+    }
+    this.successStreak = 0;
+    if (this.concurrencyLimit < this.configuredConcurrency) {
+      this.concurrencyLimit += 1;
+      log("preprocess concurrency restored", {
+        limit: this.concurrencyLimit,
+      });
+    }
+  }
+
+  private noteRateLimit(): void {
+    this.successStreak = 0;
+    const next = Math.max(1, this.concurrencyLimit - 1);
+    if (next !== this.concurrencyLimit) {
+      this.concurrencyLimit = next;
+      warn("preprocess concurrency reduced", { limit: next });
+    }
+  }
+
+  private async waitForCooldown(): Promise<void> {
+    const wait = this.cooldownUntil - Date.now();
+    if (wait > 0) {
+      await abortableSleep(wait, this.abortController?.signal);
+    }
+  }
+
+  private blockAllUntil(ms: number): void {
+    this.cooldownUntil = Math.max(
+      this.cooldownUntil,
+      Date.now() + Math.max(0, ms),
+    );
+  }
+
+  /**
+   * One batch request plus item-level parsing.
+   *
+   * A parse result is returned, never thrown by the parser: the caller keeps
+   * every verified item, retries only the rejected ones and shrinks the next
+   * batch when the answer was truncated. Provider failures (auth, network,
+   * rate limit) still throw after the retries.
+   */
+  private async requestBatchDetailed(
+    items: readonly JobItem[],
+    route: ChunkRoute,
+    batch: BatchLogContext,
+  ): Promise<{ outcome: BatchOutcome; response: RequestResult }> {
+    const system = buildBatchSystem(
+      this.renderSystem(),
+      this.expectedLines,
+      route.envelope === "shared",
+    );
+    const user =
+      route.envelope === "shared"
+        ? buildSentenceBatchUser(items)
+        : buildBatchUser(items.map((item) => item.userPrompt));
+    const response = await this.requestWithRetry(
+      Math.max(MIN_REQUEST_TOKENS, BATCH_TOKENS_PER_ITEM * items.length),
+      [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      items,
+      batch,
+    );
+
+    const parsed = parseBatchOutputItems(
+      response.content,
+      items.length,
+      this.expectedLines,
+    );
+    const outcome: BatchOutcome = {
+      translations: parsed.translations,
+      failures: parsed.failures,
+      fatal: Boolean(parsed.fatal),
+    };
+    const markerCount = parsed.markerCount;
+    const malformedMarkers = parsed.malformedMarkers;
+    const ignoredLines = 0;
+    const fatal: BatchParseFailure | undefined = parsed.fatal;
+
+    const first = outcome.failures[0];
+    if (outcome.fatal || first) {
+      this.warnBatchParseFailure(batch, response, {
+        fatal,
+        first,
+        failures: outcome.failures.length,
+        markerCount,
+        malformedMarkers,
+        ignoredLines,
+      });
+    }
+    return { outcome, response };
+  }
+
+  /** One structural warning per answer; never the answer itself. */
+  private warnBatchParseFailure(
+    batch: BatchLogContext,
+    response: RequestResult,
+    detail: {
+      fatal?: BatchParseFailure;
+      first?: ChunkItemFailure;
+      failures: number;
+      markerCount: number;
+      malformedMarkers: number;
+      ignoredLines: number;
+    },
+  ): void {
+    const { fatal, first } = detail;
+    warn("batch parse failed", {
+      ...batch,
+      provider: this.settings?.prefetchProvider.provider,
+      model: this.settings?.prefetchProvider.model,
+      attempt: response.attempt,
+      maxTokens: response.maxTokens,
+      finishReason: response.finishReason ?? null,
+      completionTokens: response.completionTokens ?? null,
+      promptTokens: response.usage?.promptTokens ?? null,
+      responseChars: response.content.length,
+      elapsedMs: response.elapsedMs,
+      reason: fatal?.reason ?? first?.reason ?? "MISSING_ITEM",
+      failedItem: fatal?.failedItem ?? first?.item ?? 1,
+      actualItems: fatal?.actualItems ?? detail.markerCount,
+      expectedItems: batch.expectedItems,
+      expectedLines: this.expectedLines,
+      failedItems: detail.failures,
+      malformedMarkers: fatal?.malformedMarkers ?? detail.malformedMarkers,
+      actualMarker: fatal?.actualMarker,
+      rawLines: fatal?.rawLines ?? first?.rawLines,
+      normalizedLines: fatal?.normalizedLines ?? first?.normalizedLines,
+      ignoredLines: detail.ignoredLines,
+    });
   }
 
   /** A batch of `count` reasoning answers is slower than one click request. */
@@ -714,96 +1195,390 @@ class PreprocessJob {
 
   // --------------------------------------------------------------------- chunks
 
-  private async runChunks(chunks: JobItem[][]): Promise<void> {
-    let cursor = 0;
-    const concurrency = Math.max(
-      1,
-      Math.min(8, getNumberPref("prefetchConcurrency", 2)),
-    );
+  private async runQueue(): Promise<void> {
     const worker = async (): Promise<void> => {
       while (!this.cancelled && !this.stoppedReason) {
-        const index = cursor;
-        cursor += 1;
-        if (index >= chunks.length) {
+        if (!(await this.acquireSlot())) {
           return;
         }
-        await this.handleChunk(chunks[index], 0);
-        this.updateProgress();
-        // Hand the main thread back so the UI keeps painting between chunks.
-        await abortableSleep(0, this.abortController?.signal).catch(
-          () => undefined,
-        );
+        try {
+          const chunk = this.takeChunk();
+          if (!chunk.length) {
+            return;
+          }
+          await this.handleChunk(chunk, 0);
+          this.updateProgress();
+          // Hand the main thread back so the UI keeps painting between chunks.
+          await abortableSleep(0, this.abortController?.signal).catch(
+            () => undefined,
+          );
+        } finally {
+          this.activeChunks -= 1;
+        }
       }
     };
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, chunks.length) }, worker),
+    const workers = Math.min(
+      this.configuredConcurrency,
+      Math.max(1, this.queued.length),
     );
+    await Promise.all(Array.from({ length: workers }, worker));
   }
 
-  private async handleChunk(chunk: JobItem[], depth: number): Promise<void> {
+  /**
+   * Pull the next chunk with the *current* batch size.
+   *
+   * A fixed chunk list could not shrink after a truncated answer, so the queue
+   * is chunked lazily: `currentBatchSize` is read for every request.
+   */
+  private takeChunk(): JobItem[] {
+    if (!this.queued.length) {
+      return [];
+    }
+    const [first] = chunkItems(this.queued, {
+      maxItems: this.currentBatchSize,
+      maxChars: BATCH_MAX_CHARS,
+      sharedSentences: this.shareSentenceBatches,
+    });
+    this.queued.splice(0, first.length);
+    return first;
+  }
+
+  private buildQueue(items: readonly JobItem[], shareSentences: boolean): void {
+    const ordered = shareSentences ? groupItemsBySentence(items) : items;
+    this.queued.splice(0, this.queued.length, ...ordered);
+  }
+
+  /**
+   * Wait until a worker slot is free.
+   *
+   * Reducing `concurrencyLimit` after a 429 therefore also parks workers that
+   * already started this job; polling is enough because chunks take seconds.
+   */
+  private async acquireSlot(): Promise<boolean> {
+    while (this.activeChunks >= this.concurrencyLimit) {
+      if (this.cancelled || this.stoppedReason) {
+        return false;
+      }
+      try {
+        await abortableSleep(SLOT_POLL_MS, this.abortController?.signal);
+      } catch {
+        return false;
+      }
+    }
+    this.activeChunks += 1;
+    return true;
+  }
+
+  private async handleChunk(
+    chunk: JobItem[],
+    depth: number,
+    parentBatchId?: string,
+    forcedRoute?: ChunkRoute,
+  ): Promise<void> {
     if (this.cancelled || this.stoppedReason || !chunk.length) {
       return;
     }
-    if (this.batchEnabled && chunk.length > 1) {
-      const shareSentences = this.shareSentenceBatches;
-      // Chunks planned with shared sentences can exceed the ordinary prompt
-      // budget after switching back to one sentence per item.
-      if (!shareSentences) {
-        const smaller = chunkItems(chunk, {
-          maxItems: chunk.length,
-          maxChars: BATCH_MAX_CHARS,
-        });
-        if (smaller.length > 1) {
-          for (const part of smaller) await this.handleChunk(part, depth);
-          return;
-        }
+    // Items that spent every allowed attempt are settled here instead of
+    // entering yet another route.
+    const usable: JobItem[] = [];
+    for (const item of chunk) {
+      if (this.isItemExhausted(item)) {
+        this.giveUp(item);
+      } else {
+        usable.push(item);
       }
-      let parseFailure = false;
-      try {
-        const translations = await this.requestBatch(chunk, shareSentences);
-        if (translations) {
-          await this.write(chunk, translations);
-          return;
-        }
-        parseFailure = true;
-      } catch (e) {
-        if (isCancelledError(e)) {
-          this.cancelled = true;
-          return;
-        } else if (isBatchParseError(e)) {
-          // The body arrived but did not follow the marker contract: a smaller
-          // batch is the cheapest way to find out whether size is the issue.
-          parseFailure = true;
-        } else if (isRetryableError(e)) {
-          // The provider itself failed (5xx / empty answer / network). Batching
-          // is not the suspect here, and waiting on it would stall the whole
-          // book: disable it for this run and give each item its own request.
-          this.batchEnabled = false;
-          warn(
-            "batch request failed after retries, falling back to single requests",
-            describeError(e),
-          );
-        } else {
-          this.stopForError(e);
-          return;
-        }
+    }
+    if (!usable.length) {
+      return;
+    }
+    if (usable.length !== chunk.length) {
+      await this.handleChunk(usable, depth, parentBatchId, forcedRoute);
+      return;
+    }
+
+    if (!this.batchEnabled || chunk.length === 1) {
+      await this.handleIndividually(chunk);
+      return;
+    }
+
+    const route = forcedRoute ?? this.routeFor();
+    if (!forcedRoute && route.probe && chunk.length > SHARED_PROBE_ITEMS) {
+      // The cooldown ended: test sharing on a small batch before using it again.
+      const probe = chunk.slice(0, SHARED_PROBE_ITEMS);
+      const rest = chunk.slice(SHARED_PROBE_ITEMS);
+      await this.handleBatchChunk(probe, depth, parentBatchId, route);
+      await this.handleChunk(rest, depth, parentBatchId);
+      return;
+    }
+    await this.handleBatchChunk(chunk, depth, parentBatchId, route);
+  }
+
+  /**
+   * Pick the envelope for one chunk.
+   *
+   * Sharing only pauses after repeated parse failures, and the small probe
+   * batch after the cooldown is the only place it comes back.
+   */
+  private routeFor(): ChunkRoute {
+    let envelope: EnvelopeMode = "standard";
+    let probe = false;
+    if (this.shareSentenceBatches) {
+      if (!this.sharedProbePending) {
+        envelope = "shared";
+      } else if (Date.now() >= this.sharedDisabledUntil) {
+        // The caller splits a large probe into `SHARED_PROBE_ITEMS` first.
+        envelope = "shared";
+        probe = true;
       }
-      if (parseFailure && shareSentences) {
-        // Some models do not follow the shared-context format. Try the
-        // established batch envelope and use it for the rest of this job.
-        this.shareSentenceBatches = false;
-        warn("shared-sentence batch output invalid; using standard batches");
-        await this.handleChunk(chunk, depth);
-        return;
-      }
-      if (parseFailure && depth < 1 && chunk.length > 1) {
-        const middle = Math.ceil(chunk.length / 2);
-        await this.handleChunk(chunk.slice(0, middle), depth + 1);
-        await this.handleChunk(chunk.slice(middle), depth + 1);
+    }
+    return { envelope, probe };
+  }
+
+  private async handleBatchChunk(
+    chunk: JobItem[],
+    depth: number,
+    parentBatchId: string | undefined,
+    route: ChunkRoute,
+  ): Promise<void> {
+    if (this.cancelled || this.stoppedReason || !chunk.length) {
+      return;
+    }
+    // A shared chunk can exceed the per-item envelope budget after a fallback;
+    // split it before sending, exactly as the old planner did.
+    if (route.envelope === "standard") {
+      const parts = chunkItems(chunk, {
+        maxItems: chunk.length,
+        maxChars: BATCH_MAX_CHARS,
+      });
+      if (parts.length > 1) {
+        this.stats.splitBatches += 1;
+        for (const part of parts) {
+          await this.handleChunk(part, depth, parentBatchId, route);
+        }
         return;
       }
     }
+
+    this.recordItemAttempts(chunk);
+    const batch: BatchLogContext = {
+      attachment: this.attachmentItemID,
+      jobId: this.jobId,
+      batchId: this.nextBatchId(),
+      parentBatchId,
+      sharedSentences: route.envelope === "shared",
+      expectedItems: chunk.length,
+      expectedLines: this.expectedLines,
+      splitDepth: depth,
+      probe: route.probe,
+    };
+    if (route.envelope === "shared") {
+      this.stats.sharedBatches += 1;
+    } else {
+      this.stats.standardBatches += 1;
+    }
+
+    let outcome: BatchOutcome;
+    let response: RequestResult;
+    try {
+      const result = await this.requestBatchDetailed(chunk, route, batch);
+      outcome = result.outcome;
+      response = result.response;
+    } catch (e) {
+      await this.handleBatchError(e, chunk, depth, batch, route);
+      return;
+    }
+
+    if (outcome.fatal || outcome.failures.length) {
+      this.stats.parseFailures += 1;
+    }
+    if (outcome.fatal) {
+      await this.fallbackAfterParseFailure(chunk, depth, batch, route);
+      return;
+    }
+
+    const acceptedItems: JobItem[] = [];
+    const acceptedTranslations: string[] = [];
+    const rejected: JobItem[] = [];
+    outcome.translations.forEach((translation, index) => {
+      if (translation) {
+        acceptedItems.push(chunk[index]);
+        acceptedTranslations.push(translation);
+      } else {
+        rejected.push(chunk[index]);
+      }
+    });
+    if (outcome.failures.length) {
+      this.stats.rejectedItems += outcome.failures.length;
+      if (acceptedItems.length) {
+        this.stats.partialBatches += 1;
+      }
+    }
+    if (!acceptedItems.length) {
+      // Nothing verifiable: change protocol or shrink before spending one
+      // request per item.
+      await this.fallbackAfterParseFailure(chunk, depth, batch, route);
+      return;
+    }
+    await this.write(acceptedItems, acceptedTranslations);
+    this.noteBatchSuccess(route, response);
+    if (rejected.length) {
+      // Accepted items are stored and never resent; only the rejected numbers
+      // go back through the established three-line protocol.
+      await this.handleChunk(rejected, depth + 1, batch.batchId, {
+        envelope: "standard",
+        probe: false,
+      });
+    }
+  }
+
+  private async handleBatchError(
+    error: unknown,
+    chunk: JobItem[],
+    depth: number,
+    batch: BatchLogContext,
+    route: ChunkRoute,
+  ): Promise<void> {
+    if (isCancelledError(error)) {
+      this.cancelled = true;
+      return;
+    }
+    if (isBatchParseError(error)) {
+      // The body arrived but carried no usable marker structure (invalid JSON
+      // or an empty answer): retry this chunk through the next cheapest route.
+      this.stats.parseFailures += 1;
+      await this.fallbackAfterParseFailure(chunk, depth, batch, route);
+      return;
+    }
+    // 5xx / network / timeout / 429 after every retry: keep the progress that
+    // is already in SQLite and pause instead of hammering a broken provider or
+    // switching every word to its own request.
+    this.stopForError(error);
+  }
+
+  /**
+   * Keep the failure where it happened.
+   *
+   * A shared-format error retries this chunk with the standard envelope and
+   * leaves the next chunk shared. Only a standard three-line batch that still
+   * fails is split in half, and a single item finally falls back to one
+   * request.
+   */
+  private async fallbackAfterParseFailure(
+    chunk: JobItem[],
+    depth: number,
+    batch: BatchLogContext,
+    route: ChunkRoute,
+  ): Promise<void> {
+    if (route.envelope === "shared") {
+      this.noteSharedFailure();
+      this.stats.sharedFallbacks += 1;
+      await this.handleChunk(chunk, depth, batch.batchId, {
+        envelope: "standard",
+        probe: false,
+      });
+      return;
+    }
+    if (chunk.length > 1) {
+      this.shrinkBatch();
+      this.stats.splitBatches += 1;
+      const middle = Math.ceil(chunk.length / 2);
+      const forced: ChunkRoute = {
+        envelope: "standard",
+        probe: false,
+      };
+      await this.handleChunk(
+        chunk.slice(0, middle),
+        depth + 1,
+        batch.batchId,
+        forced,
+      );
+      await this.handleChunk(
+        chunk.slice(middle),
+        depth + 1,
+        batch.batchId,
+        forced,
+      );
+      return;
+    }
     await this.handleIndividually(chunk);
+  }
+
+  private noteBatchSuccess(route: ChunkRoute, response: RequestResult): void {
+    if (route.envelope === "shared") {
+      this.consecutiveSharedFailures = 0;
+      if (this.sharedProbePending) {
+        this.sharedProbePending = false;
+        this.sharedDisabledUntil = 0;
+        log("shared-sentence batches recovered");
+      }
+    }
+    this.batchSuccessStreak += 1;
+    if (this.batchSuccessStreak >= BATCH_RECOVERY_STREAK) {
+      this.batchSuccessStreak = 0;
+      if (
+        this.batchEnabled &&
+        this.currentBatchSize < this.configuredBatchSize
+      ) {
+        this.currentBatchSize += 1;
+        log("preprocess batch size restored", {
+          batchSize: this.currentBatchSize,
+        });
+      }
+    }
+    if (response.finishReason === "length") {
+      // Some items parsed, but the answer was cut off: shrink the next batch.
+      this.shrinkBatch();
+    }
+  }
+
+  private shrinkBatch(): void {
+    const next = Math.max(1, Math.floor(this.currentBatchSize / 2));
+    if (next !== this.currentBatchSize) {
+      this.currentBatchSize = next;
+      this.batchSuccessStreak = 0;
+      warn("preprocess batch size reduced", { batchSize: next });
+    }
+  }
+
+  private noteSharedFailure(): void {
+    this.consecutiveSharedFailures += 1;
+    if (this.consecutiveSharedFailures < SHARED_FAILURE_LIMIT) {
+      return;
+    }
+    this.sharedProbePending = true;
+    this.sharedDisabledUntil = Date.now() + SHARED_COOLDOWN_MS;
+    warn("shared-sentence batches paused", {
+      failures: this.consecutiveSharedFailures,
+      cooldownMs: SHARED_COOLDOWN_MS,
+    });
+  }
+
+  private itemKey(item: JobItem): string {
+    return `${item.wordKey}\u0000${item.sentenceKey}`;
+  }
+
+  private recordItemAttempts(items: readonly JobItem[]): void {
+    for (const item of items) {
+      const key = this.itemKey(item);
+      this.itemAttempts.set(key, (this.itemAttempts.get(key) ?? 0) + 1);
+    }
+  }
+
+  private isItemExhausted(item: JobItem): boolean {
+    return (
+      (this.itemAttempts.get(this.itemKey(item)) ?? 0) >= MAX_ITEM_ATTEMPTS
+    );
+  }
+
+  private giveUp(item: JobItem): void {
+    const key = this.itemKey(item);
+    if (this.settledItems.has(key)) {
+      return;
+    }
+    this.settledItems.add(key);
+    this.failedCount += 1;
+    this.updateProgress();
+    emitProgress();
   }
 
   private async handleIndividually(chunk: readonly JobItem[]): Promise<void> {
@@ -811,6 +1586,11 @@ class PreprocessJob {
       if (this.cancelled || this.stoppedReason) {
         return;
       }
+      if (this.isItemExhausted(item)) {
+        this.giveUp(item);
+        continue;
+      }
+      this.recordItemAttempts([item]);
       try {
         const raw = await this.requestSingle(item);
         await this.write([item], [normalizeWordTranslation(raw)]);
@@ -823,7 +1603,7 @@ class PreprocessJob {
           this.stopForError(e);
           return;
         }
-        this.failedCount += 1;
+        this.giveUp(item);
         this.consecutiveFailures += 1;
         if (this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
           this.stopForError(e);
@@ -852,9 +1632,22 @@ class PreprocessJob {
     }));
     let written = 0;
     await this.enqueueWrite(async () => {
-      written = await putEntries(rows);
+      // A failed local write is a database problem, not a translation
+      // problem: retry the same rows before the model is ever asked again.
+      for (let attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
+        written = await putEntries(rows);
+        if (written >= rows.length) {
+          break;
+        }
+      }
       this.doneCount += written;
       this.failedCount += rows.length - written;
+      this.stats.written += written;
+      // Settle every row: written rows must never be requested again, and a
+      // failed row has already had its local retries.
+      for (const item of items) {
+        this.settledItems.add(this.itemKey(item));
+      }
       // Keep the durable task list useful after an interrupted run as well as
       // while it is open in Preferences. This shares the existing serialised
       // SQLite write queue with cache rows, so state cannot outrun the data.

@@ -166,18 +166,79 @@ export function countAnswerLines(answer: string): number {
 
 const PHONETIC_RE = /\/[^/\n]+\//;
 
+/** Structural information only. Never include a word, sentence or response text. */
+export interface BatchParseFailure {
+  reason:
+    | "MARKER_COUNT"
+    | "MARKER_ORDER"
+    | "LINE_COUNT"
+    | "MISSING_US_LABEL"
+    | "MISSING_UK_LABEL"
+    | "INVALID_US_IPA"
+    | "INVALID_UK_IPA"
+    | "EMPTY_TRANSLATION";
+  actualItems: number;
+  /** One-based position of the first mismatch, not a guessed word identity. */
+  failedItem: number;
+  actualMarker?: number;
+  malformedMarkers?: number;
+  rawLines?: number;
+  normalizedLines?: number;
+}
+
 /**
- * Parse a batched answer.
+ * One rejected item of an otherwise usable answer.
  *
- * Returns one normalized translation per item, or `null` when the markers,
- * the block count or the per-block line count do not match the contract.
+ * `item` is the number the model was asked to echo, never a positional guess:
+ * a missing marker therefore maps to exactly one item and leaves the accepted
+ * ones untouched.
  */
-export function parseBatchOutput(
+export interface BatchItemFailure {
+  reason:
+    | "LINE_COUNT"
+    | "MISSING_US_LABEL"
+    | "MISSING_UK_LABEL"
+    | "INVALID_US_IPA"
+    | "INVALID_UK_IPA"
+    | "EMPTY_TRANSLATION"
+    | "MISSING_MARKER";
+  /** One-based item number. */
+  item: number;
+  rawLines?: number;
+  normalizedLines?: number;
+}
+
+export interface BatchParseResult {
+  /** Normalized translation per zero-based item index; `null` when rejected. */
+  translations: Array<string | null>;
+  /**
+   * Items that can be retried on their own. Empty when `fatal` is set or when
+   * every item parsed.
+   */
+  failures: BatchItemFailure[];
+  /** Real `[[n]]` markers found in the answer. */
+  markerCount: number;
+  /** Lines that looked like a marker but were not exactly `[[n]]`. */
+  malformedMarkers: number;
+  /** Markers were unusable, so nothing can be attributed to an item. */
+  fatal?: BatchParseFailure;
+}
+
+/**
+ * Parse a batched answer item by item.
+ *
+ * Markers must start at 1 and increase strictly, but they may be a prefix or
+ * have gaps: a truncated answer then keeps its complete leading blocks and only
+ * the missing items are retried. Out-of-order, duplicated or out-of-range
+ * markers are rejected as a whole, because no block can be attributed safely.
+ */
+export function parseBatchOutputItems(
   raw: string,
   count: number,
   expectedLines: number,
-): string[] | null {
+): BatchParseResult {
   const expected = Math.max(1, Math.floor(expectedLines) || 1);
+  const total = Math.max(1, Math.floor(count) || 1);
   const text = (raw ?? "").replace(/\r\n?/g, "\n");
   const markerRe = /^[ \t]*\[\[(\d+)\]\][ \t]*$/gm;
   const markers: Array<{ index: number; end: number; number: number }> = [];
@@ -189,21 +250,56 @@ export function parseBatchOutput(
       number: Number(match[1]),
     });
   }
-  if (markers.length !== count) {
-    return null;
+  const malformedMarkers =
+    (text.match(/^[ \t]*\[\[/gm)?.length ?? 0) - markers.length;
+  const empty = (fatal?: BatchParseFailure): BatchParseResult => ({
+    translations: Array<string | null>(total).fill(null),
+    failures: [],
+    markerCount: markers.length,
+    malformedMarkers,
+    ...(fatal ? { fatal } : {}),
+  });
+  const outOfRange = markers.some(
+    (marker) => marker.number < 1 || marker.number > total,
+  );
+  const notIncreasing = markers.some(
+    (marker, i) => i > 0 && marker.number <= markers[i - 1].number,
+  );
+  const startsAtOne = markers.length === 0 || markers[0].number === 1;
+  if (outOfRange || notIncreasing || !startsAtOne) {
+    // Keep the historical diagnostic fields: the first position whose marker
+    // does not equal 1..n, or the first missing position when the count is short.
+    const mismatch = markers.findIndex((marker, i) => marker.number !== i + 1);
+    const index = mismatch < 0 ? Math.min(total, markers.length) : mismatch;
+    return empty({
+      reason: markers.length !== total ? "MARKER_COUNT" : "MARKER_ORDER",
+      actualItems: markers.length,
+      failedItem: index + 1,
+      actualMarker: markers[index]?.number,
+      malformedMarkers,
+    });
   }
 
-  const translations: string[] = [];
-  for (let i = 0; i < markers.length; i++) {
-    // Order and uniqueness are one check: `1..n` in sequence.
-    if (markers[i].number !== i + 1) {
-      return null;
+  const blocks = new Map<number, { start: number; end: number }>();
+  markers.forEach((marker, i) => {
+    blocks.set(marker.number, {
+      start: marker.end,
+      end: i + 1 < markers.length ? markers[i + 1].index : text.length,
+    });
+  });
+  const lastNumber = markers.at(-1)?.number;
+  const translations: Array<string | null> = Array<string | null>(total).fill(
+    null,
+  );
+  const failures: BatchItemFailure[] = [];
+  for (let item = 1; item <= total; item++) {
+    const block = blocks.get(item);
+    if (!block) {
+      failures.push({ reason: "MISSING_MARKER", item });
+      continue;
     }
-    const blockStart = markers[i].end;
-    const blockEnd =
-      i + 1 < markers.length ? markers[i + 1].index : text.length;
     const rawLines = text
-      .slice(blockStart, blockEnd)
+      .slice(block.start, block.end)
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
@@ -220,30 +316,78 @@ export function parseBatchOutput(
       normalizedLines.length === expected ? normalizedLines : rawLines;
     // A trailing "Hope this helps." after the last block is commentary, not a
     // dropped item; a short block is always a failure.
-    const blockLines =
-      i === markers.length - 1 ? lines.slice(0, expected) : lines;
+    const blockLines = item === lastNumber ? lines.slice(0, expected) : lines;
     if (blockLines.length !== expected) {
-      return null;
+      failures.push({
+        reason: "LINE_COUNT",
+        item,
+        rawLines: rawLines.length,
+        normalizedLines: normalizedLines.length,
+      });
+      continue;
     }
     if (expected === 3) {
-      if (
-        !blockLines[1].includes("美式音标") ||
-        !PHONETIC_RE.test(blockLines[1])
-      ) {
-        return null;
+      if (!blockLines[1].includes("美式音标")) {
+        failures.push({ reason: "MISSING_US_LABEL", item });
+        continue;
       }
-      if (
-        !blockLines[2].includes("英式音标") ||
-        !PHONETIC_RE.test(blockLines[2])
-      ) {
-        return null;
+      if (!PHONETIC_RE.test(blockLines[1])) {
+        failures.push({ reason: "INVALID_US_IPA", item });
+        continue;
+      }
+      if (!blockLines[2].includes("英式音标")) {
+        failures.push({ reason: "MISSING_UK_LABEL", item });
+        continue;
+      }
+      if (!PHONETIC_RE.test(blockLines[2])) {
+        failures.push({ reason: "INVALID_UK_IPA", item });
+        continue;
       }
     }
     const normalized = normalizeWordTranslation(blockLines.join("\n"));
     if (!normalized) {
-      return null;
+      failures.push({ reason: "EMPTY_TRANSLATION", item });
+      continue;
     }
-    translations.push(normalized);
+    translations[item - 1] = normalized;
   }
-  return translations;
+  return {
+    translations,
+    failures,
+    markerCount: markers.length,
+    malformedMarkers,
+  };
+}
+
+/**
+ * All-or-nothing view of a batched answer.
+ *
+ * Kept for callers and tests that only need "usable or not"; the preprocessing
+ * job uses `parseBatchOutputItems` so one bad item cannot discard the rest.
+ */
+export function parseBatchOutput(
+  raw: string,
+  count: number,
+  expectedLines: number,
+  onFailure?: (failure: BatchParseFailure) => void,
+): string[] | null {
+  const parsed = parseBatchOutputItems(raw, count, expectedLines);
+  if (parsed.fatal) {
+    onFailure?.(parsed.fatal);
+    return null;
+  }
+  const first = parsed.failures[0];
+  if (first) {
+    onFailure?.({
+      reason: first.reason === "MISSING_MARKER" ? "MARKER_COUNT" : first.reason,
+      actualItems: parsed.markerCount,
+      failedItem: first.item,
+      rawLines: first.rawLines,
+      normalizedLines: first.normalizedLines,
+      malformedMarkers:
+        first.reason === "MISSING_MARKER" ? parsed.malformedMarkers : undefined,
+    });
+    return null;
+  }
+  return parsed.translations as string[];
 }

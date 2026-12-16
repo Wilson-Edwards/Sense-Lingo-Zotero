@@ -43,8 +43,9 @@ cp .env.example .env
 ## 调试
 
 - **日志**：`帮助 → 调试输出`，搜索 `[sense-lingo]`。同时写入 Zotero 数据目录的
-  `sense-lingo.log`；达到 5 MiB 后轮转到 `sense-lingo.log.1`，只保留一份旧日志。
-  设置里打开 `debug` 会输出更详细的信息，可能包含原文；关闭后仍记录警告和错误。
+  `sense-lingo.log`，达到 100 MiB 后轮转到 `sense-lingo.log.1`，只保留一份旧日志。
+  打开 `debug` 后，`preprocess request` 会记录每次预处理请求的原句、提示词和请求参数。
+  关闭后仍记录警告和错误。
 - **附加调试器**：`npm start` 会带 `--jsdebugger` 启动 Zotero，可用 Firefox 调试器或
   `about:debugging` 附加；端口见启动日志。
 - **改哪需要重启**：

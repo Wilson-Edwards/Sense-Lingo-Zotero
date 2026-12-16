@@ -24,16 +24,51 @@ export type LlmErrorCode =
   | "PARSE"
   | "EMPTY";
 
+/**
+ * Provider-reported token usage, all optional.
+ *
+ * Gateways differ in what they return (and some return nothing), so every
+ * field is optional and a missing value stays unknown instead of becoming 0.
+ * `cachedPromptTokens` / `reasoningTokens` are already part of
+ * `promptTokens` / `completionTokens`; never add them to a total twice.
+ */
+export interface TokenUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  /** Prompt tokens served from the provider's cache. */
+  cachedPromptTokens?: number;
+  /** Reasoning tokens, when the provider reports them separately. */
+  reasoningTokens?: number;
+}
+
+interface CompletionMetadata {
+  finishReason?: string;
+  completionTokens?: number;
+  usage?: TokenUsage;
+}
+
+type ResponseIssue =
+  "INVALID_JSON" | "INVALID_RESPONSE" | "NO_CHOICE" | "EMPTY_CONTENT";
+
 export class LlmError extends Error {
   public readonly code: LlmErrorCode;
   public readonly status?: number;
   public readonly detail?: string;
   public readonly retryAfterMs?: number;
+  public readonly responseIssue?: ResponseIssue;
+  public readonly completion?: CompletionMetadata;
 
   constructor(
     code: LlmErrorCode,
     message: string,
-    options: { status?: number; detail?: string; retryAfterMs?: number } = {},
+    options: {
+      status?: number;
+      detail?: string;
+      retryAfterMs?: number;
+      responseIssue?: ResponseIssue;
+      completion?: CompletionMetadata;
+    } = {},
   ) {
     super(message);
     this.name = "LlmError";
@@ -41,6 +76,8 @@ export class LlmError extends Error {
     this.status = options.status;
     this.detail = options.detail;
     this.retryAfterMs = options.retryAfterMs;
+    this.responseIssue = options.responseIssue;
+    this.completion = options.completion;
   }
 }
 
@@ -241,25 +278,109 @@ function contentToString(content: unknown): string {
   return "";
 }
 
-/** Pull the assistant message out of a chat-completions payload. */
-export function parseChatCompletion(payload: unknown): {
+interface ParsedCompletion extends CompletionMetadata {
   content: string;
   model?: string;
-} {
+}
+
+/** Only non-negative safe integers are real token counts. */
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * Read the `usage` object of a chat-completions payload.
+ *
+ * OpenAI reports detail counters under `prompt_tokens_details` /
+ * `completion_tokens_details`; DeepSeek also exposes
+ * `prompt_cache_hit_tokens`. Unknown fields are ignored and an absent counter
+ * stays absent, so the job can report usage coverage instead of a fake zero.
+ */
+export function parseUsage(value: unknown): TokenUsage | undefined {
+  const record = recordOf(value);
+  if (!record) {
+    return undefined;
+  }
+  const promptDetails = recordOf(record.prompt_tokens_details) ?? {};
+  const completionDetails = recordOf(record.completion_tokens_details) ?? {};
+  const usage: TokenUsage = {};
+  const promptTokens =
+    tokenCount(record.prompt_tokens) ?? tokenCount(record.input_tokens);
+  const completionTokens =
+    tokenCount(record.completion_tokens) ?? tokenCount(record.output_tokens);
+  const totalTokens = tokenCount(record.total_tokens);
+  const cachedPromptTokens =
+    tokenCount(promptDetails.cached_tokens) ??
+    tokenCount(record.prompt_cache_hit_tokens);
+  const reasoningTokens =
+    tokenCount(completionDetails.reasoning_tokens) ??
+    tokenCount(record.reasoning_tokens);
+  if (promptTokens !== undefined) usage.promptTokens = promptTokens;
+  if (completionTokens !== undefined) usage.completionTokens = completionTokens;
+  if (totalTokens !== undefined) usage.totalTokens = totalTokens;
+  if (cachedPromptTokens !== undefined) {
+    usage.cachedPromptTokens = cachedPromptTokens;
+  }
+  if (reasoningTokens !== undefined) usage.reasoningTokens = reasoningTokens;
+  return Object.keys(usage).length ? usage : undefined;
+}
+
+/** Pull the assistant message out of a chat-completions payload. */
+export function parseChatCompletion(payload: unknown): ParsedCompletion {
   if (!payload || typeof payload !== "object") {
-    throw new LlmError("PARSE", "Response is not a JSON object");
+    throw new LlmError("PARSE", "Response is not a JSON object", {
+      responseIssue: "INVALID_RESPONSE",
+    });
   }
   const body = payload as {
     model?: unknown;
-    choices?: Array<{ message?: { content?: unknown } }>;
+    choices?: Array<{
+      message?: { content?: unknown };
+      finish_reason?: unknown;
+    }>;
+    usage?: unknown;
   };
-  const content = contentToString(body.choices?.[0]?.message?.content).trim();
+  const choice = body.choices?.[0];
+  const tokens = recordOf(body.usage)?.completion_tokens;
+  const usage = parseUsage(body.usage);
+  const completion: CompletionMetadata = {};
+  // Only retain known statuses. A gateway can put arbitrary text in this field.
+  if (typeof choice?.finish_reason === "string") {
+    completion.finishReason =
+      /^(stop|length|content_filter|tool_calls|function_call|end_turn|max_tokens|error)$/.test(
+        choice.finish_reason,
+      )
+        ? choice.finish_reason
+        : "other";
+  }
+  const completionTokens = usage?.completionTokens ?? tokenCount(tokens);
+  if (completionTokens !== undefined) {
+    completion.completionTokens = completionTokens;
+  }
+  if (usage) {
+    completion.usage = usage;
+  }
+  const content = contentToString(choice?.message?.content).trim();
   if (!content) {
-    throw new LlmError("EMPTY", "Model returned an empty message");
+    // Keep whatever the provider did report, so an empty or truncated answer
+    // still contributes its usage and finish reason to the job's totals.
+    throw new LlmError("EMPTY", "Model returned an empty message", {
+      responseIssue: choice ? "EMPTY_CONTENT" : "NO_CHOICE",
+      completion,
+    });
   }
   return {
     content,
     model: typeof body.model === "string" ? body.model : undefined,
+    ...completion,
   };
 }
 
@@ -298,10 +419,11 @@ export function redactCredential(text: string, apiKey = ""): string {
   return safe.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]");
 }
 
-/** Pull the incremental text out of one streamed chat-completions chunk. */
+/** Pull the incremental text (and optional usage) out of one streamed chunk. */
 export function parseStreamChunk(payload: unknown): {
   delta: string;
   model?: string;
+  usage?: TokenUsage;
 } {
   if (!payload || typeof payload !== "object") {
     return { delta: "" };
@@ -309,11 +431,18 @@ export function parseStreamChunk(payload: unknown): {
   const body = payload as {
     model?: unknown;
     choices?: Array<{ delta?: { content?: unknown } }>;
+    usage?: unknown;
   };
-  return {
+  const result: { delta: string; model?: string; usage?: TokenUsage } = {
     delta: contentToString(body.choices?.[0]?.delta?.content),
     model: typeof body.model === "string" ? body.model : undefined,
   };
+  // Some gateways attach the final usage counters to the last chunk.
+  const usage = parseUsage(body.usage);
+  if (usage) {
+    result.usage = usage;
+  }
+  return result;
 }
 
 interface StreamAccumulator {
@@ -322,6 +451,7 @@ interface StreamAccumulator {
   raw: string;
   chunks: number;
   model?: string;
+  usage?: TokenUsage;
   done: boolean;
 }
 
@@ -365,6 +495,10 @@ function consumeStreamLine(
   const chunk = parseStreamChunk(payload);
   if (chunk.model) {
     state.model = chunk.model;
+  }
+  if (chunk.usage) {
+    // A provider may repeat or extend the counter; the last complete value wins.
+    state.usage = chunk.usage;
   }
   if (chunk.delta) {
     state.content += chunk.delta;
@@ -496,7 +630,7 @@ async function readStreamedResponse(
   onDelta: ((delta: string) => void) | undefined,
   onActivity: () => void,
   apis: ResolvedWebApis | null,
-): Promise<{ content: string; model?: string }> {
+): Promise<ParsedCompletion> {
   const contentType = contentTypeOf(response);
   const body = readableBody(response);
 
@@ -519,7 +653,11 @@ async function readStreamedResponse(
       `${state.content.length} char(s)`,
     );
     if (state.content) {
-      return { content: state.content, model: state.model };
+      return {
+        content: state.content,
+        model: state.model,
+        ...(state.usage ? { usage: state.usage } : {}),
+      };
     }
     // The body was readable but carried no `data:` payload: an unusual
     // content-type must not lose a normal JSON answer.
@@ -543,7 +681,11 @@ async function readStreamedResponse(
     return parseChatCompletion(parseJsonBody(text));
   }
   const state = parseEventStreamText(text, onDelta);
-  return { content: state.content, model: state.model };
+  return {
+    content: state.content,
+    model: state.model,
+    ...(state.usage ? { usage: state.usage } : {}),
+  };
 }
 
 function parseJsonBody(text: string): unknown {
@@ -552,6 +694,7 @@ function parseJsonBody(text: string): unknown {
   } catch {
     throw new LlmError("PARSE", "Response is not valid JSON", {
       detail: text.slice(0, 200),
+      responseIssue: "INVALID_JSON",
     });
   }
 }
@@ -559,6 +702,8 @@ function parseJsonBody(text: string): unknown {
 export interface ChatRequestOptions {
   messages: ChatMessage[];
   config: EffectiveProviderConfig;
+  /** Optional debug context. Log the actual POST body, never headers or the URL. */
+  requestLog?: { label: string; context: Record<string, unknown> };
   /** Injected in tests. */
   fetchImpl?: typeof fetch;
   /** Overrides `config.timeoutMs`. */
@@ -573,7 +718,7 @@ export interface ChatRequestOptions {
   onDelta?: (delta: string) => void;
 }
 
-export interface ChatResult {
+export interface ChatResult extends CompletionMetadata {
   content: string;
   model: string;
   elapsedMs: number;
@@ -690,6 +835,7 @@ export async function chatCompletion(
       }
     : undefined;
 
+  let send = 0;
   const attempt = async (withHint: boolean): Promise<ChatResult> => {
     armTimeout();
     const startedAt = Date.now();
@@ -702,6 +848,26 @@ export async function chatCompletion(
     };
     if (withHint) {
       Object.assign(body, NO_THINKING_FRAGMENT);
+    }
+
+    if (options.requestLog) {
+      // The gateway may require a second POST without the reasoning hint.
+      // Redact values before JSON escaping, including keys embedded in prompts.
+      const entry = {
+        ...options.requestLog.context,
+        send: ++send,
+        provider: config.provider,
+        timeoutMs,
+        body,
+      };
+      log(
+        options.requestLog.label,
+        JSON.stringify(entry, (_field, value) =>
+          typeof value === "string"
+            ? redactCredential(value, config.apiKey)
+            : value,
+        ),
+      );
     }
 
     const response = await doFetch(endpoint, {
@@ -739,11 +905,20 @@ export async function chatCompletion(
       : parseChatCompletion(parseJsonBody(await response.text()));
     const content = parsed.content.trim();
     if (!content) {
-      throw new LlmError("EMPTY", "Model returned an empty message");
+      throw new LlmError("EMPTY", "Model returned an empty message", {
+        completion: {
+          finishReason: parsed.finishReason,
+          completionTokens: parsed.completionTokens,
+          ...(parsed.usage ? { usage: parsed.usage } : {}),
+        },
+      });
     }
     return {
       content,
       model: parsed.model || config.model,
+      finishReason: parsed.finishReason,
+      completionTokens: parsed.completionTokens,
+      ...(parsed.usage ? { usage: parsed.usage } : {}),
       elapsedMs: Date.now() - startedAt,
       streamed,
     };

@@ -2,7 +2,7 @@ import { config } from "../../package.json";
 import { getBooleanPref } from "./prefs";
 
 const PREFIX = `[${config.addonRef}]`;
-const MAX_LOG_BYTES = 5 * 1024 * 1024;
+const MAX_LOG_BYTES = 100 * 1024 * 1024;
 let fileQueue: Promise<void> = Promise.resolve();
 
 /** Wait for queued writes when the plugin is unloaded. */

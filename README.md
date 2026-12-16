@@ -10,7 +10,7 @@
   <img alt="Zotero 7" src="https://img.shields.io/badge/Zotero-7-CC2936?style=flat-square&logo=zotero" />
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" />
   <img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" />
-  <img alt="Tests 168 passing" src="https://img.shields.io/badge/tests-168%20passing-brightgreen?style=flat-square" />
+  <img alt="Tests 372 passing" src="https://img.shields.io/badge/tests-372%20passing-brightgreen?style=flat-square" />
 </p>
 
 <!-- Before publishing, add a demo GIF: docs/images/demo.gif
@@ -174,7 +174,7 @@ Press `Ctrl/⌘ + Shift + T` for the full result panel:
 
 ## Configuration
 
-Settings live under `Edit` → `Settings` → `Sense Lingo`. The full 25-key reference, provider
+Settings live under `Edit` → `Settings` → `Sense Lingo`. The full 27-key reference, provider
 isolation and `about:config` recipes are in
 **[the configuration reference](docs/configuration.md)** (Chinese).
 
@@ -308,10 +308,10 @@ zotero-pdf-translate.
 - **API key storage**: stored in local Zotero prefs (`extensions.zotero.sense-lingo.apiKey`) in
   **plain text**. Any process that can read your Zotero profile can read it; do not use this on a
   shared machine.
-- **Logs**: debug logging is enabled by default and may include source text. Logs go to Zotero's
-  debug output and `sense-lingo.log` in the data directory. At 5 MiB the file rotates to
-  `sense-lingo.log.1`. Review logs before sharing them; warnings and errors are still logged when
-  debug logging is disabled.
+- **Debug logging** is enabled by default and records source sentences, full prompts and request
+  parameters for each preprocessing request. Logs go to Zotero's debug output and
+  `sense-lingo.log` in the data directory. At 100 MiB the file rotates to `sense-lingo.log.1`.
+  Review logs before sharing them. Warnings and errors are still logged when debug logging is disabled.
 - **Compliance**: follow your provider's terms and your institution's rules on sending paper content
   off-device. For confidential material, use a local OpenAI-compatible endpoint
   (`Custom` + a localhost URL).
@@ -375,7 +375,7 @@ npm install
 | -------------------- | --------------------------------------------------------------- |
 | `npm start`          | Start a dev instance (configure Zotero path via `.env.example`) |
 | `npm run build`      | Build + type-check, producing `sense-lingo.xpi`                 |
-| `npm test`           | Vitest unit tests (13 files / 168 cases)                        |
+| `npm test`           | Vitest unit tests (27 files / 372 cases)                        |
 | `npm run typecheck`  | `tsc --noEmit`                                                  |
 | `npm run lint:check` | Prettier + ESLint                                               |
 

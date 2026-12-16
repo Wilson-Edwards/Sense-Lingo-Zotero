@@ -76,6 +76,7 @@ pref-prefetch-language-latin = Exclude Latin-script languages (English, etc.)
 pref-prefetch-language-hint = By default, excludes already translated target-language words and sentences only when every token matches. Mixed-language sentences are kept.
 pref-prefetch-full = Full pre-translation
 pref-prefetch-full-hint = Ignore language filtering and the representative-sentence cap; translate every word in every distinct sentence. This can greatly increase requests.
+pref-prefetch-share = Send each sentence only once per batch
 pref-cache-pretranslate = Pre-translate the selected EPUB
 pref-cache-stop = Stop
 pref-cache-refresh = Refresh stats

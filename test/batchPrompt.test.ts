@@ -10,6 +10,7 @@ import {
   countAnswerLines,
   groupItemsBySentence,
   parseBatchOutput,
+  parseBatchOutputItems,
 } from "../src/modules/preprocess/batch";
 
 function threeLines(meaning: string): string {
@@ -143,6 +144,61 @@ describe("countAnswerLines", () => {
 });
 
 describe("parseBatchOutput", () => {
+  it.each([
+    ["[[2]]\nprivate", "MARKER_COUNT", 1, 1],
+    ["[[1]]\nprivate\n[[1]]\nprivate", "MARKER_ORDER", 2, 2],
+    ["[[1]]\nprivate\n[[2]]", "LINE_COUNT", 1, 2],
+    [
+      "[[1]]\nprivate\n美音：/x/\n英式音标：/x/\n[[2]]",
+      "MISSING_US_LABEL",
+      1,
+      2,
+    ],
+    [
+      "[[1]]\nprivate\n美式音标：无\n英式音标：/x/\n[[2]]",
+      "INVALID_US_IPA",
+      1,
+      2,
+    ],
+    [
+      "[[1]]\nprivate\n美式音标：/x/\n英音：/x/\n[[2]]",
+      "MISSING_UK_LABEL",
+      1,
+      2,
+    ],
+    [
+      `[[1]]\n${threeLines("private")}\n[[2]]\nprivate\n美式音标：/x/\n英式音标：同上`,
+      "INVALID_UK_IPA",
+      2,
+      2,
+    ],
+  ] as const)(
+    "reports %s failures without the response",
+    (raw, reason, failedItem, actualItems) => {
+      const failures: unknown[] = [];
+      expect(
+        parseBatchOutput(raw, 2, 3, (failure) => failures.push(failure)),
+      ).toBeNull();
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({ reason, failedItem, actualItems });
+      expect(JSON.stringify(failures)).not.toContain("private");
+    },
+  );
+
+  it("counts malformed markers without logging the appended word", () => {
+    const raw = `[[1]]\n${threeLines("one")}\n[[2]] private\n${threeLines("two")}`;
+    let failure;
+    parseBatchOutput(raw, 2, 3, (value) => {
+      failure = value;
+    });
+    expect(failure).toMatchObject({
+      reason: "MARKER_COUNT",
+      actualItems: 1,
+      failedItem: 2,
+      malformedMarkers: 1,
+    });
+  });
+
   it("parses a well-formed answer", () => {
     const raw = `[[1]]\n${threeLines("减轻")}\n[[2]]\n${threeLines("提出")}\n`;
     const parsed = parseBatchOutput(raw, 2, 3);
@@ -203,5 +259,58 @@ describe("parseBatchOutput", () => {
   it("returns null when the count does not match", () => {
     const raw = `[[1]]\n${threeLines("a")}`;
     expect(parseBatchOutput(raw, 2, 3)).toBeNull();
+  });
+});
+
+describe("parseBatchOutputItems", () => {
+  it("keeps verified items and retries only the rejected number", () => {
+    const raw = [
+      "[[1]]",
+      ...threeLines("减轻").split("\n"),
+      "[[2]]",
+      "提出（v.）",
+      "美式音标：none",
+      "英式音标：/x/",
+    ].join("\n");
+    const parsed = parseBatchOutputItems(raw, 2, 3);
+    expect(parsed.fatal).toBeUndefined();
+    expect(parsed.translations[0]).toContain("减轻");
+    expect(parsed.translations[1]).toBeNull();
+    expect(parsed.failures).toEqual([{ reason: "INVALID_US_IPA", item: 2 }]);
+  });
+
+  it("keeps the complete prefix of a truncated answer", () => {
+    const raw = `[[1]]\n${threeLines("one")}\n[[2]]\n${threeLines("two")}`;
+    const parsed = parseBatchOutputItems(raw, 3, 3);
+    expect(parsed.translations[0]).toContain("one");
+    expect(parsed.translations[1]).toContain("two");
+    expect(parsed.translations[2]).toBeNull();
+    expect(parsed.failures).toEqual([{ reason: "MISSING_MARKER", item: 3 }]);
+  });
+
+  it("matches by echoed number even when a number is missing", () => {
+    const raw = `[[1]]\n${threeLines("one")}\n[[3]]\n${threeLines("three")}`;
+    const parsed = parseBatchOutputItems(raw, 3, 3);
+    expect(parsed.translations[0]).toContain("one");
+    expect(parsed.translations[2]).toContain("three");
+    expect(parsed.failures).toEqual([{ reason: "MISSING_MARKER", item: 2 }]);
+  });
+
+  it("rejects out-of-order markers instead of shifting translations", () => {
+    const raw = `[[2]]\n${threeLines("two")}\n[[1]]\n${threeLines("one")}`;
+    const parsed = parseBatchOutputItems(raw, 2, 3);
+    expect(parsed.fatal).toMatchObject({
+      reason: "MARKER_ORDER",
+      failedItem: 1,
+    });
+    expect(parsed.translations).toEqual([null, null]);
+  });
+
+  it("keeps item one when the next marker is malformed", () => {
+    const raw = `[[1]]\n${threeLines("one")}\n[[2]] private\n${threeLines("two")}`;
+    const parsed = parseBatchOutputItems(raw, 2, 3);
+    expect(parsed.translations[0]).toContain("one");
+    expect(parsed.failures).toEqual([{ reason: "MISSING_MARKER", item: 2 }]);
+    expect(parsed.malformedMarkers).toBe(1);
   });
 });

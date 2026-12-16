@@ -64,6 +64,7 @@ declare namespace _ZoteroTypes {
       prefetchTuning: string;
       prefetchLanguageFilter: string;
       prefetchFullPreprocess: boolean;
+      prefetchShareSentences: boolean;
       prefetchDelayMs: number;
       prefetchOnOpen: boolean;
     };

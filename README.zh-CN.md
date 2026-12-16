@@ -9,7 +9,7 @@
   <img alt="Zotero 7" src="https://img.shields.io/badge/Zotero-7-CC2936?style=flat-square&logo=zotero" />
   <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" />
   <img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" />
-  <img alt="Tests 168 passing" src="https://img.shields.io/badge/tests-168%20passing-brightgreen?style=flat-square" />
+  <img alt="Tests 372 passing" src="https://img.shields.io/badge/tests-372%20passing-brightgreen?style=flat-square" />
 </p>
 
 <!-- 发布前建议补一张演示 GIF：放到 docs/images/demo.gif，然后在这里插入
@@ -157,7 +157,7 @@ Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取�
 ## 常用配置
 
 设置入口：`编辑 / Edit` → `设置 / Settings` → `Sense Lingo`。
-完整 25 项、服务商隔离机制与 `about:config` 改法见 **[配置项参考](docs/configuration.md)**。
+完整 27 项、服务商隔离机制与 `about:config` 改法见 **[配置项参考](docs/configuration.md)**。
 
 | 设置              | 默认       | 作用                                                           |
 | ----------------- | ---------- | -------------------------------------------------------------- |
@@ -275,9 +275,9 @@ Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取�
   翻译请求不经过任何本项目的中转服务器。
 - **API Key 存储**：保存在本机 Zotero prefs（`extensions.zotero.sense-lingo.apiKey`），**未加密**。
   任何能读取你 Zotero 配置目录的进程都能拿到它；不要在多用户共用机器上使用。
-- **日志**：日志写入 Zotero 调试输出和数据目录下的 `sense-lingo.log`，达到 5 MiB 后
-  轮转并保留一份旧文件 `sense-lingo.log.1`。默认开启的 `debug` 详细日志可能包含原文，
-  分享日志前请检查内容；关闭后仍记录警告和错误。
+- **日志**写入 Zotero 调试输出和数据目录下的 `sense-lingo.log`，达到 100 MiB 后
+  轮转并保留一份旧文件 `sense-lingo.log.1`。默认开启的 `debug` 会记录每次预处理请求的
+  原句、完整提示词和请求参数，分享日志前请检查内容。关闭后仍记录警告和错误。
 - **合规**：请遵守所用服务商的条款，以及所在机构对文献内容外发的规定。
   涉密 / 受限材料请改用本地部署的 OpenAI 兼容端点（`Custom` + 本机地址）。
 
@@ -335,7 +335,7 @@ npm install
 | -------------------- | ---------------------------------------------------- |
 | `npm start`          | 启动开发实例（先按 `.env.example` 配置 Zotero 路径） |
 | `npm run build`      | 打包 + 类型检查，产出 `sense-lingo.xpi`              |
-| `npm test`           | Vitest 单元测试（13 个文件 / 168 个用例）            |
+| `npm test`           | Vitest 单元测试（27 个文件 / 372 个用例）            |
 | `npm run typecheck`  | `tsc --noEmit`                                       |
 | `npm run lint:check` | Prettier + ESLint                                    |
 

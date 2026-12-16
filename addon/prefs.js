@@ -72,6 +72,9 @@ pref("prefetchLanguageFilter", "system");
 // Translate every eligible word in every distinct sentence. This can use many
 // more requests, so representative-sentence sampling stays the default.
 pref("prefetchFullPreprocess", false);
+// Send each sentence once per batch. A model that refuses the shared envelope
+// only falls back for the affected batch, then recovers after a cooldown.
+pref("prefetchShareSentences", true);
 pref("prefetchDelayMs", 200);
 // Off by default: opening a book must never spend money silently.
 pref("prefetchOnOpen", false);

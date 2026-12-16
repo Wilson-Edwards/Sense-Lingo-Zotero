@@ -152,6 +152,7 @@ const BOOL_KEYS = [
   "autoCacheOnMiss",
   "prefetchOnOpen",
   "prefetchFullPreprocess",
+  "prefetchShareSentences",
 ] as const satisfies readonly PrefKey[];
 
 /**
@@ -1373,6 +1374,7 @@ function updateDependentControls(win: Window): void {
     "prefetchMaxSentencesPerWord",
     "prefetchLanguageFilter",
     "prefetchFullPreprocess",
+    "prefetchShareSentences",
     "prefetchApiKey",
     "prefetchApiKeyToggle",
     "prefetchApiKeyClear",

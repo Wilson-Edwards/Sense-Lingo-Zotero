@@ -112,6 +112,29 @@ unzip -p .scaffold/build/sense-lingo.xpi manifest.json | grep strict_
 - `baseURL` 是否正确：`https://api.openai.com/v1` 与 `https://api.deepseek.com/v1`；
   只填主机名时插件会自动补 `/v1`。
 
+### EPUB 预处理为什么退回普通批量或逐词请求
+
+在 Zotero 数据目录的 `sense-lingo.log` 中搜索 `WARN batch parse failed` 或
+`WARN batch request failed`。关闭调试日志后仍会记录这些警告。按 `batchId` 汇总同一批的
+请求尝试，查看 `attempt` 和 `retryInMs`。切换格式或拆批后会产生新的批次编号。
+
+- `sharedSentences` 表示本次是否共享同句。先看 `reason`，仅凭回退提示无法判断失败原因。
+- `MARKER_COUNT` 或 `MARKER_ORDER` 表示编号数量或顺序异常。对照 `expectedItems`、
+  `actualItems` 和 `actualMarker`。此时 `failedItem` 是从 1 开始的首个不匹配位置。
+- `LINE_COUNT` 表示词条行数异常。对照 `expectedLines`、`rawLines` 和 `normalizedLines`。
+  `MISSING_US_LABEL`、`MISSING_UK_LABEL` 表示音标标签缺失或位置不对。
+  `INVALID_US_IPA`、`INVALID_UK_IPA` 表示对应行缺少斜杠包裹的转写。
+- `INVALID_JSON`、`INVALID_RESPONSE`、`NO_CHOICE`、`EMPTY_CONTENT` 表示上游响应无法解析或没有可用正文。
+  若 `finishReason` 为 `length`，检查输出是否被截断。未返回的结束原因和输出 token 数记为 `null`。
+- 遇到 `HTTP`、`TIMEOUT` 或 `NETWORK`，先排查服务商状态、请求超时和网络连接。
+
+开启调试日志后，搜索 `preprocess request`，按 `batchId` 和 `attempt` 找到对应请求。
+`mode` 区分探测、单条和批量。若网关要求去掉推理开关后重发，`send` 会递增。
+`items` 逐项记录编号、单词和预处理提取的原句，沿用 `maxSentenceChars` 的上下文上限。
+`body.messages` 保存实际使用的完整提示词，`body` 还包含模型、温度、输出上限和流式开关等参数。
+日志不会额外截短原句，也不记录请求头或接口地址。分享前请检查书籍原文和自定义提示词。
+关闭调试日志即可停止记录请求正文，批次警告仍保留。
+
 ### Token 成本大概是多少
 
 - 划词：选中文本 + 所在句 + 模板，通常几十到几百 token，远低于整段翻译；

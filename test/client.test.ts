@@ -6,6 +6,7 @@ import {
   normalizeBaseURL,
   parseChatCompletion,
   parseRetryAfter,
+  parseUsage,
   redactCredential,
   parseStreamChunk,
 } from "../src/modules/llm/client";
@@ -119,6 +120,81 @@ describe("parseChatCompletion", () => {
         model: undefined,
       });
       expect(parseStreamChunk(null)).toEqual({ delta: "" });
+    });
+  });
+
+  describe("usage accounting", () => {
+    it("reads prompt, completion, cached and reasoning counters", () => {
+      expect(
+        parseUsage({
+          prompt_tokens: 120,
+          completion_tokens: 30,
+          total_tokens: 150,
+          prompt_tokens_details: { cached_tokens: 80 },
+          completion_tokens_details: { reasoning_tokens: 12 },
+        }),
+      ).toEqual({
+        promptTokens: 120,
+        completionTokens: 30,
+        totalTokens: 150,
+        cachedPromptTokens: 80,
+        reasoningTokens: 12,
+      });
+    });
+
+    it("accepts the DeepSeek cache-hit field and ignores invalid counts", () => {
+      expect(
+        parseUsage({
+          prompt_tokens: 20,
+          prompt_cache_hit_tokens: 8,
+          completion_tokens: -1,
+        }),
+      ).toEqual({ promptTokens: 20, cachedPromptTokens: 8 });
+      expect(parseUsage({})).toBeUndefined();
+      expect(parseUsage(null)).toBeUndefined();
+      expect(parseUsage({ input_tokens: 7, output_tokens: 3 })).toEqual({
+        promptTokens: 7,
+        completionTokens: 3,
+      });
+    });
+
+    it("keeps usage and the finish reason on an empty answer", () => {
+      try {
+        parseChatCompletion({
+          choices: [{ message: { content: "" }, finish_reason: "length" }],
+          usage: { prompt_tokens: 11, completion_tokens: 200 },
+        });
+        expect.unreachable("an empty answer must throw");
+      } catch (e) {
+        const error = e as LlmError;
+        expect(error.code).toBe("EMPTY");
+        expect(error.completion).toMatchObject({
+          finishReason: "length",
+          completionTokens: 200,
+          usage: { promptTokens: 11, completionTokens: 200 },
+        });
+      }
+    });
+
+    it("keeps usage on a successful response", () => {
+      expect(
+        parseChatCompletion({
+          choices: [{ message: { content: "译文" } }],
+          usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+        }),
+      ).toMatchObject({
+        content: "译文",
+        usage: { promptTokens: 9, completionTokens: 3, totalTokens: 12 },
+      });
+    });
+
+    it("collects usage from a streamed final chunk", () => {
+      expect(
+        parseStreamChunk({
+          choices: [{ delta: {} }],
+          usage: { prompt_tokens: 5, completion_tokens: 2 },
+        }),
+      ).toMatchObject({ usage: { promptTokens: 5, completionTokens: 2 } });
     });
   });
 });

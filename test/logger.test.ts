@@ -7,7 +7,7 @@ afterEach(() => {
 
 describe("file logging", () => {
   it("writes enabled debug logs in order and rotates a full file", async () => {
-    let size = 5 * 1024 * 1024;
+    let size = 100 * 1024 * 1024;
     const writes: string[] = [];
     const move = vi.fn(async () => {
       size = 0;
