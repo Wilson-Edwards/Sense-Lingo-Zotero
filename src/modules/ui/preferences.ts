@@ -143,6 +143,7 @@ const BOOL_KEYS = [
   "showInPopup",
   "autoTranslate",
   "shortcutEnabled",
+  "epubProgress",
   "stream",
   "disableThinking",
   "debug",

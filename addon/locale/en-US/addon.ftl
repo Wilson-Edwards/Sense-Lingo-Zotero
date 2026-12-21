@@ -51,3 +51,5 @@ error-network = Network request failed. Check your connection or proxy.
 error-parse = The model returned an unparsable response. Please retry.
 error-http = Request failed (HTTP { $status }): { $detail }
 panel-title = Sense Lingo translation result
+
+progress-restore = Sense Lingo – Restore reading position (page { $page })

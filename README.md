@@ -172,6 +172,23 @@ Press `Ctrl/⌘ + Shift + T` for the full result panel:
 - The shortcut also works in the main window, where no attachment context is available, so it does
   a plain dictionary-style lookup.
 
+### EPUB reading progress
+
+Enabled by default under **Settings → Sense Lingo → Translation behavior**.
+Reopen the book after changing this setting. If the opening position differs
+from Zotero’s intended destination by at least three pages, Sense Lingo tries
+one correction. Scrolling, clicking, pressing a key or opening an explicit
+location cancels the correction.
+
+The plugin saves local positions on Zotero page changes, including moves
+backwards. Right-click a blank area of the book and choose **Sense Lingo –
+Restore reading position** to revisit a saved position. Only available
+destinations different from the current position appear. Zotero handles sync.
+
+The local file `sense-lingo-progress.json` in the Zotero data directory stores
+library and attachment identifiers and up to two positions per book. It contains
+no book text. Quit Zotero before deleting this file to clear the backups.
+
 ## Configuration
 
 Settings live under `Edit` → `Settings` → `Sense Lingo`. The full 27-key reference, provider

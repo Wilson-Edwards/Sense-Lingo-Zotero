@@ -150,3 +150,5 @@ pref-timeout = 请求超时（毫秒）
 pref-head-runtime = 请求与调试
 
 pref-help = { $name } 构建 { $version } · { $time }
+
+pref-epub-progress = 本地备份 EPUB 阅读进度，打开时自动纠正异常跳页（重新打开书籍生效）

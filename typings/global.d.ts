@@ -49,6 +49,7 @@ declare namespace _ZoteroTypes {
       showInPopup: boolean;
       autoTranslate: boolean;
       shortcutEnabled: boolean;
+      epubProgress: boolean;
       popupFontSize: number;
       requestTimeoutMs: number;
       stream: boolean;

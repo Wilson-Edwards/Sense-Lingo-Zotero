@@ -5,6 +5,7 @@ import {
   registerPreprocessMenu,
 } from "./modules/preprocess/menu";
 import { registerMultiClickSelection } from "./modules/reader/multiClickSelection";
+import { registerReadingProgress } from "./modules/reader/readingProgress";
 import { registerSelectionPopup } from "./modules/reader/selectionPopup";
 import { attachShortcutToWindow } from "./modules/reader/shortcuts";
 import { registerPrefsScripts } from "./modules/ui/preferences";
@@ -19,6 +20,11 @@ async function onStartup(): Promise<void> {
   ]);
 
   initLocale();
+  try {
+    addon.data.disposers.push(registerReadingProgress());
+  } catch (e) {
+    warn("EPUB progress unavailable", e);
+  }
 
   try {
     await Zotero.PreferencePanes.register({
@@ -63,7 +69,7 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
 async function onShutdown(): Promise<void> {
   for (const dispose of addon.data.disposers) {
     try {
-      dispose();
+      await dispose();
     } catch (e) {
       warn("disposer failed", e);
     }

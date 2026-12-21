@@ -10,7 +10,7 @@ class Addon {
     env: "development" | "production";
     initialized?: boolean;
     /** Cleanup callbacks collected during startup. */
-    disposers: Array<() => void>;
+    disposers: Array<() => void | Promise<void>>;
     /** Panels alive per reader document (diagnostics only). */
     lastPanel?: ResultPanel;
     prefsWindow?: Window;

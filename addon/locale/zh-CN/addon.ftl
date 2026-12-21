@@ -51,3 +51,5 @@ error-network = 网络请求失败。请检查网络或代理设置。
 error-parse = 模型返回了无法解析的内容，请重试。
 error-http = 请求失败（HTTP { $status }）：{ $detail }
 panel-title = Sense Lingo 翻译结果
+
+progress-restore = Sense Lingo 恢复阅读位置（第 { $page } 页）

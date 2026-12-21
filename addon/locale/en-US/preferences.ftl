@@ -150,3 +150,5 @@ pref-timeout = Request timeout (ms)
 pref-head-runtime = Request & debugging
 
 pref-help = { $name } build { $version } · { $time }
+
+pref-epub-progress = Back up EPUB positions locally and correct unexpected jumps on open (reopen the book to apply)
