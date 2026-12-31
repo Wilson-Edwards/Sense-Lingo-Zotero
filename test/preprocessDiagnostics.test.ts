@@ -11,6 +11,7 @@ import { getString } from "../src/utils/locale";
 
 vi.mock("../src/modules/reader/textSource", () => ({
   getItemTitle: () => "",
+  getItemLanguage: () => "",
   getEpubSections: vi.fn(async () => [{ href: "", text: "Private sentence." }]),
 }));
 vi.mock("../src/modules/cache/db", () => ({

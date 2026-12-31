@@ -11,8 +11,11 @@ import {
   getProfile,
   isBuiltinProfileId,
   isDefaultProfiles,
+  langMatches,
   nextProfileId,
+  normalizeLangTokens,
   parseProfiles,
+  profileIdForLang,
   profileKind,
   profileList,
   removeProfile,
@@ -264,6 +267,69 @@ describe("routing", () => {
   it("keeps the built-in id of each kind addressable", () => {
     expect(DEFAULT_PROFILE_ID.word).toBe(WORD_PROFILE_ID);
     expect(DEFAULT_PROFILE_ID.sentence).toBe(SENTENCE_PROFILE_ID);
+  });
+});
+
+describe("language routing", () => {
+  it("splits comma-separated aliases into lower-cased tokens", () => {
+    expect(normalizeLangTokens(" tl, TGL，Tagalog ")).toEqual([
+      "tl",
+      "tgl",
+      "tagalog",
+    ]);
+    expect(normalizeLangTokens(undefined)).toEqual([]);
+  });
+
+  it("matches aliases case-insensitively and accepts regional tags", () => {
+    expect(langMatches("tl, tgl", "tl")).toBe(true);
+    expect(langMatches("Tagalog", "tagalog")).toBe(true);
+    expect(langMatches("tl", "tl-PH")).toBe(true);
+    expect(langMatches("tl", "en")).toBe(false);
+    expect(langMatches("", "tl")).toBe(false);
+    expect(langMatches("tl", "")).toBe(false);
+  });
+
+  it("routes an item language to its bound preset of the same kind", () => {
+    const { profiles, id } = addProfile(parseProfiles(""), "word", {
+      name: "Tagalog",
+    });
+    const bound = updateProfile(profiles, id, { lang: "tl, tgl, Tagalog" });
+    expect(profileIdForLang(bound, "word", "tl")).toBe(id);
+    expect(profileIdForLang(bound, "word", "Tagalog")).toBe(id);
+    expect(profileIdForLang(bound, "word", "fr")).toBeUndefined();
+    expect(profileIdForLang(bound, "sentence", "tl")).toBeUndefined();
+  });
+
+  it("keeps the language condition through parse and stringify", () => {
+    const raw = stringifyProfiles(
+      parseProfiles(
+        JSON.stringify({
+          "word-tl": {
+            name: "Tagalog",
+            kind: "word",
+            lang: " tl ",
+            system: "S",
+            user: "U",
+          },
+        }),
+      ),
+    );
+    const parsed = parseProfiles(raw);
+    expect(parsed["word-tl"].lang).toBe("tl");
+  });
+
+  it("clears the language condition when the patch empties it", () => {
+    const { profiles, id } = addProfile(parseProfiles(""), "word");
+    const bound = updateProfile(profiles, id, { lang: "tl" });
+    expect(bound[id].lang).toBe("tl");
+    expect(updateProfile(bound, id, { lang: "  " })[id].lang).toBeUndefined();
+  });
+
+  it("does not treat a language-bound built-in as the untouched default", () => {
+    const bound = updateProfile(parseProfiles(""), WORD_PROFILE_ID, {
+      lang: "tl",
+    });
+    expect(isDefaultProfiles(bound)).toBe(false);
   });
 });
 

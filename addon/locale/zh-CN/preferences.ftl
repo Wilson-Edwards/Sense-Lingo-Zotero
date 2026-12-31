@@ -118,11 +118,13 @@ pref-task-result-paused = 预处理已暂停：{ $reason }
 pref-task-result-failed = 未能启动或任务失败：{ $reason }
 
 pref-head-prompts = 提示词模板
-pref-prompt-hint = 每种选区类型都可永久编辑 System 和 User 模板。支持 {"{"}text{"}"}、{"{"}sentence{"}"}、{"{"}targetLang{"}"} 等变量；预览会优先使用阅读器当前选区。
+pref-prompt-hint = 每种选区类型都可永久编辑 System 和 User 模板。支持 {"{"}text{"}"}、{"{"}sentence{"}"}、{"{"}targetLang{"}"} 等变量；预览会优先使用阅读器当前选区。“适用语言”留空表示仅作为默认模板，填写语言后，对应语言的书目会自动选用该模板（优先于默认模板）。
 pref-prompt-new = 新建
 pref-prompt-copy = 复制
 pref-prompt-delete = 删除
 pref-prompt-name = 名称
+pref-prompt-lang = 适用语言
+pref-prompt-lang-placeholder = 留空=默认；可填多个，如 tl, tgl, Tagalog
 pref-prompt-copy-suffix = （副本）
 pref-word-template = 划词模板
 pref-sentence-template = 划句模板

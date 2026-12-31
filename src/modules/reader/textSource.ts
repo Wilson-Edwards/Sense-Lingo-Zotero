@@ -266,3 +266,24 @@ export function getItemTitle(attachmentItemID: number | undefined): string {
     return "";
   }
 }
+
+/** Best-effort language of the parent item, used to route language-bound prompts. */
+export function getItemLanguage(attachmentItemID: number | undefined): string {
+  if (!attachmentItemID) {
+    return "";
+  }
+  try {
+    const item = Zotero.Items.get(attachmentItemID);
+    if (!item) {
+      return "";
+    }
+    const parent = item.parentItem;
+    if (parent) {
+      return parent.getField("language") || "";
+    }
+    return item.getField("language") || "";
+  } catch (e) {
+    log("failed to read item language", e);
+    return "";
+  }
+}

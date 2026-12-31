@@ -10,9 +10,13 @@
 import { chatCompletion, LlmError, type ChatResult } from "../llm/client";
 import { normalizeWordTranslation } from "../llm/format";
 import { isConfigured } from "../llm/providers";
-import { getProfile } from "../llm/prompt";
+import { getProfile, profileIdForLang } from "../llm/prompt";
 import { renderPrompt } from "../llm/render";
-import { getEpubSections, getItemTitle } from "../reader/textSource";
+import {
+  getEpubSections,
+  getItemLanguage,
+  getItemTitle,
+} from "../reader/textSource";
 import {
   getCacheDb,
   existingEntryKeys,
@@ -401,9 +405,14 @@ class PreprocessJob {
       this.notifyError(getString("prefetch-need-provider"));
       return { status: "not-started", reason: "provider-not-configured" };
     }
+    const languageProfileId = profileIdForLang(
+      settings.profiles,
+      "word",
+      getItemLanguage(this.attachmentItemID),
+    );
     const profile = getProfile(
       settings.profiles,
-      settings.wordProfileId,
+      languageProfileId ?? settings.wordProfileId,
       "word",
     );
     this.settings = settings;

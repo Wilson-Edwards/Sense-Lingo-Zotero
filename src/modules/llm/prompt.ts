@@ -17,6 +17,12 @@ import type { SelectionKind } from "../reader/selectionKind";
 export interface PromptProfile {
   name: string;
   kind?: SelectionKind;
+  /**
+   * Item language this preset is bound to (comma-separated aliases such as
+   * "tl, tgl, Tagalog"). Empty means the preset is only reachable through the
+   * per-kind routing pref, not by language.
+   */
+  lang?: string;
   system: string;
   user: string;
 }
@@ -188,6 +194,57 @@ export function activeProfileId(
   return first?.id ?? DEFAULT_PROFILE_ID[kind];
 }
 
+/** Split a language condition into lower-cased tokens ("tl, tgl" -> ["tl","tgl"]). */
+export function normalizeLangTokens(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(/[,，]/u)
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * True when a preset's `lang` condition matches an item's language field.
+ *
+ * Exact (case-insensitive) match wins, and a regional tag such as "tl-PH" also
+ * matches its primary subtag "tl". An empty condition never matches: those
+ * presets are the per-kind defaults instead.
+ */
+export function langMatches(
+  profileLang: string | undefined,
+  itemLang: string | undefined,
+): boolean {
+  const wanted = normalizeLangTokens(profileLang);
+  const actual = (itemLang ?? "").trim().toLowerCase();
+  if (!wanted.length || !actual) {
+    return false;
+  }
+  const primary = actual.split(/[-_]/u)[0];
+  return wanted.some(
+    (token) => token === actual || (primary.length > 0 && token === primary),
+  );
+}
+
+/**
+ * First preset of `kind` whose language condition matches the item language.
+ * Returns undefined when nothing matches, leaving the per-kind default in
+ * charge.
+ */
+export function profileIdForLang(
+  profiles: PromptProfiles,
+  kind: SelectionKind,
+  itemLang: string | undefined,
+): string | undefined {
+  if (!itemLang?.trim()) {
+    return undefined;
+  }
+  for (const entry of profileList(profiles, kind)) {
+    if (langMatches(profiles[entry.id]?.lang, itemLang)) {
+      return entry.id;
+    }
+  }
+  return undefined;
+}
+
 /** `word`, `word-2`, `word-3`, ... — never collides with an existing id. */
 export function nextProfileId(
   profiles: PromptProfiles,
@@ -226,6 +283,7 @@ export function addProfile(
   next[id] = {
     name: (options.name ?? "").trim() || template.name || id,
     kind,
+    lang: template.lang,
     system: template.system,
     user: template.user,
   };
@@ -234,6 +292,7 @@ export function addProfile(
 
 export interface ProfilePatch {
   name?: string;
+  lang?: string;
   system?: string;
   user?: string;
 }
@@ -253,6 +312,8 @@ export function updateProfile(
   next[id] = {
     ...current,
     name: name || current.name || id,
+    lang:
+      patch.lang === undefined ? current.lang : patch.lang.trim() || undefined,
     system: patch.system === undefined ? current.system : patch.system,
     user: patch.user === undefined ? current.user : patch.user,
   };
@@ -285,6 +346,7 @@ export function isDefaultProfiles(profiles: PromptProfiles): boolean {
     return Boolean(
       profile &&
       profile.name === fallback.name &&
+      !profile.lang &&
       profile.system === fallback.system &&
       profile.user === fallback.user,
     );
@@ -302,6 +364,7 @@ export function cloneProfiles(profiles: PromptProfiles): PromptProfiles {
 interface StoredProfile {
   name?: string;
   kind?: SelectionKind;
+  lang?: string;
   system: string;
   user?: string;
 }
@@ -317,6 +380,7 @@ function readStoredProfile(value: unknown): StoredProfile | null {
   return {
     name: typeof candidate.name === "string" ? candidate.name : undefined,
     kind: isSelectionKind(candidate.kind) ? candidate.kind : undefined,
+    lang: typeof candidate.lang === "string" ? candidate.lang : undefined,
     system: candidate.system,
     user: typeof candidate.user === "string" ? candidate.user : undefined,
   };
@@ -359,6 +423,7 @@ export function parseProfiles(raw: unknown): PromptProfiles {
     result[id] = {
       name: (profile.name ?? base?.name ?? "").trim() || defaultNameFor(kind),
       kind,
+      lang: profile.lang?.trim() || undefined,
       system: profile.system.trim()
         ? profile.system
         : (base?.system ?? defaultSystemFor(kind)),

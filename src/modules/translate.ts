@@ -20,11 +20,16 @@ import {
 import {
   getAttachmentText,
   getEpubFullText,
+  getItemLanguage,
   getItemTitle,
 } from "./reader/textSource";
 import { chatCompletion } from "./llm/client";
 import { normalizeWordTranslation } from "./llm/format";
-import { parseProfiles, type PromptProfiles } from "./llm/prompt";
+import {
+  parseProfiles,
+  profileIdForLang,
+  type PromptProfiles,
+} from "./llm/prompt";
 import { renderPromptFor } from "./llm/render";
 import {
   isConfigured,
@@ -314,6 +319,13 @@ export async function translate(
 
   const context = await resolveContext(input, kind, settings);
   const itemTitle = input.itemTitle ?? getItemTitle(input.attachmentItemID);
+  // A preset bound to this item's language beats the per-kind default, but a
+  // manual pick from the panel (profileIdOverride) always wins over both.
+  const languageProfileId = profileIdForLang(
+    settings.profiles,
+    kind,
+    getItemLanguage(input.attachmentItemID),
+  );
   const rendered = renderPromptFor({
     kind,
     text,
@@ -325,7 +337,7 @@ export async function translate(
     profiles: settings.profiles,
     wordProfileId: settings.wordProfileId,
     sentenceProfileId: settings.sentenceProfileId,
-    profileId: input.profileIdOverride,
+    profileId: input.profileIdOverride ?? languageProfileId,
   });
 
   const userPrompt = input.userPromptOverride ?? rendered.user;

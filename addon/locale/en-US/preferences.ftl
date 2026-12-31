@@ -118,11 +118,13 @@ pref-task-result-paused = Pre-translation paused: { $reason }
 pref-task-result-failed = The job did not start or failed: { $reason }
 
 pref-head-prompts = Prompt templates
-pref-prompt-hint = Each selection kind can permanently edit both System and User templates. Variables such as {"{"}text{"}"}, {"{"}sentence{"}"} and {"{"}targetLang{"}"} are supported; preview prefers the current reader selection.
+pref-prompt-hint = Each selection kind can permanently edit both System and User templates. Variables such as {"{"}text{"}"}, {"{"}sentence{"}"} and {"{"}targetLang{"}"} are supported; preview prefers the current reader selection. Leave "Language" empty for a default template; otherwise items in that language automatically pick it (taking priority over the default).
 pref-prompt-new = New
 pref-prompt-copy = Copy
 pref-prompt-delete = Delete
 pref-prompt-name = Name
+pref-prompt-lang = Language
+pref-prompt-lang-placeholder = Empty = default; comma-separated, e.g. tl, tgl, Tagalog
 pref-prompt-copy-suffix = (copy)
 pref-word-template = Word prompt
 pref-sentence-template = Sentence prompt

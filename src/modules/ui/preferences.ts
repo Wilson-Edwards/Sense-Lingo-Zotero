@@ -1011,6 +1011,7 @@ function onProviderChanged(win: Window, scope: ProviderScope): void {
 interface PromptEditorIds {
   select: string;
   name: string;
+  lang: string;
   system: string;
   user: string;
   variable: string;
@@ -1026,6 +1027,7 @@ const PROMPT_EDITORS: Record<SelectionKind, PromptEditorIds> = {
   word: {
     select: "promptWordSelect",
     name: "promptWordName",
+    lang: "promptWordLang",
     system: "promptWord",
     user: "promptWordUser",
     variable: "promptWordVariable",
@@ -1039,6 +1041,7 @@ const PROMPT_EDITORS: Record<SelectionKind, PromptEditorIds> = {
   sentence: {
     select: "promptSentenceSelect",
     name: "promptSentenceName",
+    lang: "promptSentenceLang",
     system: "promptSentence",
     user: "promptSentenceUser",
     variable: "promptSentenceVariable",
@@ -1118,6 +1121,10 @@ function renderPromptEditor(
   if (nameInput) {
     nameInput.value = profile?.name ?? id;
   }
+  const langInput = byId<HTMLInputElement>(win, ids.lang);
+  if (langInput) {
+    langInput.value = profile?.lang ?? "";
+  }
   const systemBox = byId<HTMLTextAreaElement>(win, ids.system);
   if (systemBox) {
     systemBox.value = profile?.system ?? defaultSystemFor(kind);
@@ -1170,6 +1177,7 @@ function commitPromptEditor(
   }
 
   const nameInput = byId<HTMLInputElement>(win, ids.name);
+  const langInput = byId<HTMLInputElement>(win, ids.lang);
   const systemBox = byId<HTMLTextAreaElement>(win, ids.system);
   const userBox = byId<HTMLTextAreaElement>(win, ids.user);
   const system = systemBox?.value ?? current[target].system;
@@ -1182,6 +1190,7 @@ function commitPromptEditor(
 
   const next = updateProfile(current, target, {
     name: nameInput?.value,
+    lang: langInput?.value ?? current[target].lang,
     system: system.trim() ? system : defaultSystemFor(kind),
     user: user.trim() ? user : defaultUserFor(kind),
   });
@@ -1949,7 +1958,7 @@ function bindEvents(win: Window): void {
       selectPromptProfile(win, kind, select.value);
     });
 
-    for (const key of [ids.name, ids.system, ids.user]) {
+    for (const key of [ids.name, ids.lang, ids.system, ids.user]) {
       const field = byId<HTMLInputElement | HTMLTextAreaElement>(win, key);
       field?.addEventListener("input", () =>
         setPromptStatus(win, getString("pref-prompt-unsaved")),

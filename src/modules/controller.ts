@@ -4,13 +4,14 @@
  */
 
 import { LlmError } from "./llm/client";
-import { activeProfileId, profileList } from "./llm/prompt";
+import { activeProfileId, profileIdForLang, profileList } from "./llm/prompt";
 import {
   detectSelectionKind,
   type SelectionKind,
 } from "./reader/selectionKind";
 import { collectDocumentTexts } from "./reader/readerText";
 import type { SelectionAnchor } from "./reader/selectionAnchor";
+import { getItemLanguage } from "./reader/textSource";
 import { readSettings, translate } from "./translate";
 import { getString } from "../utils/locale";
 import { error as logError } from "../utils/logger";
@@ -216,6 +217,7 @@ export async function translateAndShow(
   }
 
   const settings = readSettings();
+  const itemLanguage = getItemLanguage(target.attachmentItemID);
   const previewKind =
     kindOverride ??
     detectSelectionKind(trimmed, {
@@ -261,10 +263,16 @@ export async function translateAndShow(
     }
 
     const profileOptions = profileList(settingsForRun.profiles, currentKind);
+    const languageProfileId = profileIdForLang(
+      settingsForRun.profiles,
+      currentKind,
+      itemLanguage,
+    );
     const preferredProfileId = activeProfileId(
       settingsForRun.profiles,
       currentKind,
       profileForThisRun ??
+        languageProfileId ??
         (currentKind === "word"
           ? settingsForRun.wordProfileId
           : settingsForRun.sentenceProfileId),
