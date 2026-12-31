@@ -211,6 +211,43 @@ describe("commandcode preset", () => {
   });
 });
 
+describe("ollama preset", () => {
+  it("uses the Ollama cloud base URL and its default model", () => {
+    const resolved = resolveProviderConfig({ provider: "ollama" });
+    expect(resolved.baseURL).toBe("https://ollama.com/v1");
+    expect(resolved.model).toBe("deepseek-v4.1-flash");
+    expect(resolved.modelsPath).toBe("/models");
+    expect(resolved.headers).toEqual({});
+    expect(resolved.disableThinking).toBe(false);
+  });
+
+  it("normalizes the provider id", () => {
+    expect(normalizeProviderId("ollama")).toBe("ollama");
+  });
+
+  it("sends a Bearer chat completion to ollama.com", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages: [{ role: "user", content: "hello" }],
+      config: {
+        ...resolveProviderConfig({ provider: "ollama", apiKey: "k" }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("https://ollama.com/v1/chat/completions");
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer k",
+    );
+  });
+});
+
 describe("presetModelIds", () => {
   it("offers the verified ClinePass models in the settings pane", () => {
     const ids = presetModelIds("clinepass");

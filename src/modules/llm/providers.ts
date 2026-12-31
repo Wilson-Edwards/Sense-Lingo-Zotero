@@ -8,7 +8,7 @@
  */
 
 export type ProviderId =
-  "openai" | "deepseek" | "clinepass" | "commandcode" | "custom";
+  "openai" | "deepseek" | "clinepass" | "commandcode" | "ollama" | "custom";
 
 export interface ProviderPreset {
   id: ProviderId;
@@ -176,6 +176,12 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     // accepted and then ignored — reasoning tokens stay identical — so the
     // "disable thinking" switch is left unsupported here.
   },
+  ollama: {
+    id: "ollama",
+    label: "Ollama",
+    baseURL: "https://ollama.com/v1",
+    model: "deepseek-v4.1-flash",
+  },
   custom: {
     id: "custom",
     label: "Custom (OpenAI compatible)",
@@ -189,6 +195,7 @@ export const PROVIDER_IDS: ProviderId[] = [
   "deepseek",
   "clinepass",
   "commandcode",
+  "ollama",
   "custom",
 ];
 
@@ -196,6 +203,7 @@ export function normalizeProviderId(raw: unknown): ProviderId {
   return raw === "deepseek" ||
     raw === "clinepass" ||
     raw === "commandcode" ||
+    raw === "ollama" ||
     raw === "custom"
     ? raw
     : "openai";
