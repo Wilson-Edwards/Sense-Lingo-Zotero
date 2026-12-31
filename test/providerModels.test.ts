@@ -5,6 +5,7 @@ import {
   chatCompletion,
   fetchModelIds,
   parseModelIds,
+  resetThinkingSupportCache,
   selectModelIds,
 } from "../src/modules/llm/client";
 import {
@@ -218,6 +219,38 @@ describe("ollama preset", () => {
     expect(resolved.model).toBe("deepseek-v4.1-flash");
     expect(resolved.modelsPath).toBe("/models");
     expect(resolved.headers).toEqual({});
+    expect(resolved.disableThinking).toBe(true);
+    expect(resolved.disableThinkingMode).toBe("reasoning_effort");
+  });
+
+  it("turns thinking off through reasoning_effort: none", async () => {
+    resetThinkingSupportCache();
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages: [{ role: "user", content: "hello" }],
+      config: {
+        ...resolveProviderConfig({ provider: "ollama", apiKey: "k" }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    const body = JSON.parse(String(init.body));
+    expect(body.reasoning_effort).toBe("none");
+    // Ollama ignores the Cline-shaped object, so it must not be sent.
+    expect(body.reasoning).toBeUndefined();
+  });
+
+  it("keeps the explicit off switch inert", () => {
+    const resolved = resolveProviderConfig({
+      provider: "ollama",
+      disableThinking: false,
+    });
     expect(resolved.disableThinking).toBe(false);
   });
 
@@ -245,6 +278,30 @@ describe("ollama preset", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe(
       "Bearer k",
     );
+  });
+
+  it("recognizes ollama.com through the custom preset", () => {
+    const base = { provider: "custom", apiKey: "k", model: "m" };
+    for (const baseURL of [
+      "https://ollama.com/v1/chat/completions",
+      "https://ollama.com",
+      "ollama.com/v1",
+    ]) {
+      const resolved = resolveProviderConfig({ ...base, baseURL });
+      expect(resolved.disableThinking).toBe(true);
+      expect(resolved.disableThinkingMode).toBe("reasoning_effort");
+      expect(canDisableThinking("custom", baseURL)).toBe(true);
+    }
+    // Any other host stays inert, and a look-alike host is not Ollama.
+    for (const baseURL of [
+      "https://api.example.com/v1",
+      "https://ollama.com.evil.com/v1",
+      "https://evil.com/ollama.com",
+    ]) {
+      const resolved = resolveProviderConfig({ ...base, baseURL });
+      expect(resolved.disableThinking).toBe(false);
+      expect(canDisableThinking("custom", baseURL)).toBe(false);
+    }
   });
 });
 
@@ -310,13 +367,24 @@ describe("disableThinking", () => {
     expect(resolveProviderConfig({ provider: "custom" }).disableThinking).toBe(
       false,
     );
+    expect(resolveProviderConfig({ provider: "ollama" }).disableThinking).toBe(
+      true,
+    );
+    expect(
+      resolveProviderConfig({
+        provider: "custom",
+        baseURL: "https://ollama.com/v1",
+      }).disableThinking,
+    ).toBe(true);
   });
 
   it("exposes which presets support the switch", () => {
     expect(canDisableThinking("clinepass")).toBe(true);
+    expect(canDisableThinking("ollama")).toBe(true);
     expect(canDisableThinking("openai")).toBe(false);
     expect(canDisableThinking("deepseek")).toBe(false);
     expect(canDisableThinking("custom")).toBe(false);
+    expect(canDisableThinking("custom", "https://ollama.com/v1")).toBe(true);
   });
 });
 

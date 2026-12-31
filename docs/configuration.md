@@ -26,43 +26,43 @@
 
 ## 完整配置表
 
-| 键                         | 类型         | 默认值     | 设置页 | 说明                                                                                                                 |
-| -------------------------- | ------------ | ---------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
-| `provider`                 | string       | `openai`   | ✅     | 服务商预设：`openai` / `deepseek` / `clinepass` / `commandcode` / `custom`                                           |
-| `apiKey`                   | string       | `""`       | ✅     | API Key。以**明文**保存在 prefs 中，见 [隐私与安全](../README.zh-CN.md#隐私与安全)                                   |
-| `baseURL`                  | string       | `""`       | ✅     | 接口地址；留空使用预设。只写主机名时自动补 `/v1`，末尾斜杠会被去掉                                                   |
-| `model`                    | string       | `""`       | ✅     | 模型名，如 `gpt-4o-mini` / `deepseek-chat` / `cline-pass/glm-5.3`；留空使用预设，可点「获取模型」拉取                |
-| `providerConfigs`          | string(JSON) | `""`       | —      | 按服务商分别保存的 `apiKey` / `baseURL` / `model`，切换预设时自动写入 / 读出                                         |
-| `prefetchProvider`         | string       | `""`       | ✅     | **预处理服务商**：留空 = 跟随点击翻译的服务商；也可选 `openai` / `deepseek` / `clinepass` / `commandcode` / `custom` |
-| `prefetchApiKey`           | string       | `""`       | ✅     | 预处理服务商自己的 API Key（`prefetchProvider` 为空时不生效）                                                        |
-| `prefetchBaseURL`          | string       | `""`       | ✅     | 预处理服务商的接口地址；留空使用该预设                                                                               |
-| `prefetchModel`            | string       | `""`       | ✅     | 预处理服务商的模型；留空使用该预设，可点「获取模型」拉取                                                             |
-| `prefetchProviderConfigs`  | string(JSON) | `""`       | —      | 预处理服务商按预设分别保存的 `apiKey` / `baseURL` / `model`，与 `providerConfigs` 互不影响                           |
-| `prefetchTuning`           | string(JSON) | `""`       | —      | 每批条数 / 并发请求数 / 请求间隔 / 每词代表句数按预处理服务商分别保存，切换服务商时互不覆盖                          |
-| `prefetchLanguageFilter`   | string       | `system`   | ✅     | 默认按 Zotero 界面语言过滤 token；仅全部 token 匹配时跳过整句；可用 `none` / `han` / `latin` 覆盖                    |
-| `prefetchShareSentences`   | boolean      | `true`     | ✅     | 同一句在一批中只发送一次；失败只回退当前批次，连续失败后冷却再用小批次试探                                           |
-| `temperature`              | string       | `"0.3"`    | ✅     | 越低越稳定，翻译建议 0～0.5；读取时钳制在 0～2                                                                       |
-| `maxTokens`                | number       | `1024`     | ✅     | 单次回复上限                                                                                                         |
-| `disableThinking`          | boolean      | `true`     | ✅     | **禁止思考**：请求里带 `reasoning: { enabled: false }`。仅 ClinePass 预设生效（其余预设不会发送该字段）              |
-| `targetLang`               | string       | `zh-CN`    | —      | 目标语言，原样替换进提示词的 `{targetLang}`                                                                          |
-| `sourceLang`               | string       | `auto`     | —      | 源语言，只用于 `{sourceLang}` 变量；默认模板不引用它，由模型自行判断                                                 |
-| `selectionKindMode`        | string       | `auto`     | ✅     | 选区类型判定：`auto` 自动 / `alwaysWord` 一律按词 / `alwaysSentence` 一律按句                                        |
-| `wordMaxWords`             | number       | `3`        | ✅     | 判为「词」的最大词数，超出按句处理                                                                                   |
-| `wordMaxChars`             | number       | `40`       | ✅     | 判为「词」的最大字符数，超出按句处理                                                                                 |
-| `useContext`               | boolean      | `true`     | ✅     | **仅划词**：是否带出所在句；关闭后等同词典式直译                                                                     |
-| `sentenceContextNeighbors` | boolean      | `false`    | ✅     | **仅划句**：是否取前后各一句填入 `{prevSentence}` / `{nextSentence}`                                                 |
-| `maxSentenceChars`         | number       | `400`      | ✅     | 单句上下文长度上限，超出截断并在面板提示                                                                             |
-| `promptProfileWord`        | string       | `word`     | ✅     | 划词**当前使用的模板 id**；指向已删除 / 不存在的 id 时回退同类型模板，再回退内置 `word`                              |
-| `promptProfileSentence`    | string       | `sentence` | ✅     | 划句**当前使用的模板 id**（同上，回退内置 `sentence`）                                                               |
-| `promptProfiles`           | string(JSON) | `""`       | ✅\*   | 提示词库：任意 id 的 `{ name, kind, system, user }`，设置页负责增删改，详见 [提示词](prompts.md)                     |
-| `showInPopup`              | boolean      | `true`     | ✅     | 是否在划词弹窗中注入「翻译」按钮                                                                                     |
-| `autoTranslate`            | boolean      | `false`    | ✅     | 选中文本后自动翻译，译文直接显示在弹窗内；开启后不再显示按钮；未配置 API Key 时静默跳过                              |
-| `shortcutEnabled`          | boolean      | `true`     | ✅     | 是否启用快捷键 `Ctrl/⌘ + Shift + T`                                                                                  |
-| `epubProgress`             | boolean      | `true`     | ✅     | 本地备份 EPUB 阅读位置，打开时尝试纠正异常跳页。修改后重新打开书籍。                                                 |
-| `popupFontSize`            | number       | `12`       | ✅     | 弹窗内译文字号（px，限制 8–32）；弹窗宽度随字号等比放宽                                                              |
-| `requestTimeoutMs`         | number       | `30000`    | ✅     | 请求超时（毫秒）；超时会提示重试而不是静默失败                                                                       |
-| `stream`                   | boolean      | `true`     | ✅     | 流式输出（默认开启）：请求带 `stream: true`，译文边生成边显示；超时按「空闲」重新计时                                |
-| `debug`                    | boolean      | `true`     | ✅     | 输出详细日志到 Zotero 调试输出及数据目录下的 `sense-lingo.log`                                                       |
+| 键                         | 类型         | 默认值     | 设置页 | 说明                                                                                                                                             |
+| -------------------------- | ------------ | ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provider`                 | string       | `openai`   | ✅     | 服务商预设：`openai` / `deepseek` / `clinepass` / `commandcode` / `custom`                                                                       |
+| `apiKey`                   | string       | `""`       | ✅     | API Key。以**明文**保存在 prefs 中，见 [隐私与安全](../README.zh-CN.md#隐私与安全)                                                               |
+| `baseURL`                  | string       | `""`       | ✅     | 接口地址；留空使用预设。只写主机名时自动补 `/v1`，末尾斜杠会被去掉                                                                               |
+| `model`                    | string       | `""`       | ✅     | 模型名，如 `gpt-4o-mini` / `deepseek-chat` / `cline-pass/glm-5.3`；留空使用预设，可点「获取模型」拉取                                            |
+| `providerConfigs`          | string(JSON) | `""`       | —      | 按服务商分别保存的 `apiKey` / `baseURL` / `model`，切换预设时自动写入 / 读出                                                                     |
+| `prefetchProvider`         | string       | `""`       | ✅     | **预处理服务商**：留空 = 跟随点击翻译的服务商；也可选 `openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `custom`                  |
+| `prefetchApiKey`           | string       | `""`       | ✅     | 预处理服务商自己的 API Key（`prefetchProvider` 为空时不生效）                                                                                    |
+| `prefetchBaseURL`          | string       | `""`       | ✅     | 预处理服务商的接口地址；留空使用该预设                                                                                                           |
+| `prefetchModel`            | string       | `""`       | ✅     | 预处理服务商的模型；留空使用该预设，可点「获取模型」拉取                                                                                         |
+| `prefetchProviderConfigs`  | string(JSON) | `""`       | —      | 预处理服务商按预设分别保存的 `apiKey` / `baseURL` / `model`，与 `providerConfigs` 互不影响                                                       |
+| `prefetchTuning`           | string(JSON) | `""`       | —      | 每批条数 / 并发请求数 / 请求间隔 / 每词代表句数按预处理服务商分别保存，切换服务商时互不覆盖                                                      |
+| `prefetchLanguageFilter`   | string       | `system`   | ✅     | 默认按 Zotero 界面语言过滤 token；仅全部 token 匹配时跳过整句；可用 `none` / `han` / `latin` 覆盖                                                |
+| `prefetchShareSentences`   | boolean      | `true`     | ✅     | 同一句在一批中只发送一次；失败只回退当前批次，连续失败后冷却再用小批次试探                                                                       |
+| `temperature`              | string       | `"0.3"`    | ✅     | 越低越稳定，翻译建议 0～0.5；读取时钳制在 0～2                                                                                                   |
+| `maxTokens`                | number       | `1024`     | ✅     | 单次回复上限                                                                                                                                     |
+| `disableThinking`          | boolean      | `true`     | ✅     | **禁止思考**：ClinePass 发 `reasoning: { enabled: false }`，Ollama（含 `custom` 指向 `ollama.com`）发 `reasoning_effort: "none"`；其余预设不发送 |
+| `targetLang`               | string       | `zh-CN`    | —      | 目标语言，原样替换进提示词的 `{targetLang}`                                                                                                      |
+| `sourceLang`               | string       | `auto`     | —      | 源语言，只用于 `{sourceLang}` 变量；默认模板不引用它，由模型自行判断                                                                             |
+| `selectionKindMode`        | string       | `auto`     | ✅     | 选区类型判定：`auto` 自动 / `alwaysWord` 一律按词 / `alwaysSentence` 一律按句                                                                    |
+| `wordMaxWords`             | number       | `3`        | ✅     | 判为「词」的最大词数，超出按句处理                                                                                                               |
+| `wordMaxChars`             | number       | `40`       | ✅     | 判为「词」的最大字符数，超出按句处理                                                                                                             |
+| `useContext`               | boolean      | `true`     | ✅     | **仅划词**：是否带出所在句；关闭后等同词典式直译                                                                                                 |
+| `sentenceContextNeighbors` | boolean      | `false`    | ✅     | **仅划句**：是否取前后各一句填入 `{prevSentence}` / `{nextSentence}`                                                                             |
+| `maxSentenceChars`         | number       | `400`      | ✅     | 单句上下文长度上限，超出截断并在面板提示                                                                                                         |
+| `promptProfileWord`        | string       | `word`     | ✅     | 划词**当前使用的模板 id**；指向已删除 / 不存在的 id 时回退同类型模板，再回退内置 `word`                                                          |
+| `promptProfileSentence`    | string       | `sentence` | ✅     | 划句**当前使用的模板 id**（同上，回退内置 `sentence`）                                                                                           |
+| `promptProfiles`           | string(JSON) | `""`       | ✅\*   | 提示词库：任意 id 的 `{ name, kind, system, user }`，设置页负责增删改，详见 [提示词](prompts.md)                                                 |
+| `showInPopup`              | boolean      | `true`     | ✅     | 是否在划词弹窗中注入「翻译」按钮                                                                                                                 |
+| `autoTranslate`            | boolean      | `false`    | ✅     | 选中文本后自动翻译，译文直接显示在弹窗内；开启后不再显示按钮；未配置 API Key 时静默跳过                                                          |
+| `shortcutEnabled`          | boolean      | `true`     | ✅     | 是否启用快捷键 `Ctrl/⌘ + Shift + T`                                                                                                              |
+| `epubProgress`             | boolean      | `true`     | ✅     | 本地备份 EPUB 阅读位置，打开时尝试纠正异常跳页。修改后重新打开书籍。                                                                             |
+| `popupFontSize`            | number       | `12`       | ✅     | 弹窗内译文字号（px，限制 8–32）；弹窗宽度随字号等比放宽                                                                                          |
+| `requestTimeoutMs`         | number       | `30000`    | ✅     | 请求超时（毫秒）；超时会提示重试而不是静默失败                                                                                                   |
+| `stream`                   | boolean      | `true`     | ✅     | 流式输出（默认开启）：请求带 `stream: true`，译文边生成边显示；超时按「空闲」重新计时                                                            |
+| `debug`                    | boolean      | `true`     | ✅     | 输出详细日志到 Zotero 调试输出及数据目录下的 `sense-lingo.log`                                                                                   |
 
 \* `promptProfiles` 不直接呈现为输入框，而是由设置页的模板编辑器读写；它存整个提示词库，
 `promptProfileWord` / `promptProfileSentence` 只记录每种类型当前选中的模板 id。

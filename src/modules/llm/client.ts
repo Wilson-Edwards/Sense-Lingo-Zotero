@@ -7,7 +7,7 @@
  */
 
 import { log, warn } from "../../utils/logger";
-import type { EffectiveProviderConfig } from "./providers";
+import type { DisableThinkingMode, EffectiveProviderConfig } from "./providers";
 import { resolveWebApis, type ResolvedWebApis } from "./runtime";
 
 export interface ChatMessage {
@@ -841,14 +841,23 @@ function logResponse(
 }
 
 /**
- * Body fragment that asks a gateway to skip the reasoning phase.
+ * Body fragments that ask a gateway to skip the reasoning phase.
  *
- * Measured against the live Cline API: Qwen and Kimi stop emitting reasoning
- * tokens entirely, DeepSeek and GLM ignore it, and a model that mandates
- * reasoning answers `400 Reasoning is mandatory…` — which is why
- * `chatCompletion` retries once without this fragment.
+ * Measured against the live gateways: Cline reads `reasoning: { enabled:
+ * false }` (Qwen and Kimi stop emitting reasoning tokens; DeepSeek and GLM
+ * ignore it), while Ollama Cloud ignores that object and only
+ * `reasoning_effort: "none"` turns thinking off (`"minimal"`, `"low"`,
+ * `think: false` and `reasoning: { enabled: false }` all keep reasoning). A
+ * model that mandates reasoning answers `400 Reasoning is mandatory…` — which
+ * is why `chatCompletion` retries once without the fragment.
  */
-const NO_THINKING_FRAGMENT = { reasoning: { enabled: false } } as const;
+const NO_THINKING_FRAGMENTS: Record<
+  DisableThinkingMode,
+  Record<string, unknown>
+> = {
+  reasoning: { reasoning: { enabled: false } },
+  reasoning_effort: { reasoning_effort: "none" },
+};
 
 /**
  * Models that answered "reasoning is mandatory" once, keyed by
@@ -968,7 +977,7 @@ export async function chatCompletion(
       stream: config.stream,
     };
     if (withHint) {
-      Object.assign(body, NO_THINKING_FRAGMENT);
+      Object.assign(body, NO_THINKING_FRAGMENTS[config.disableThinkingMode]);
     }
 
     if (options.requestLog) {

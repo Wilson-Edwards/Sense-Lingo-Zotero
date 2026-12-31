@@ -10,6 +10,9 @@
 export type ProviderId =
   "openai" | "deepseek" | "clinepass" | "commandcode" | "ollama" | "custom";
 
+/** Request field that turns a model's reasoning phase off. */
+export type DisableThinkingMode = "reasoning" | "reasoning_effort";
+
 export interface ProviderPreset {
   id: ProviderId;
   label: string;
@@ -64,13 +67,22 @@ export interface ProviderPreset {
   fallbackModels?: readonly string[];
   /**
    * Whether the gateway accepts a request field that turns the model's
-   * reasoning off (`reasoning: { enabled: false }`).
+   * reasoning off.
    *
-   * Verified against the live Cline API, which is why only ClinePass sets it:
-   * openai.com rejects unknown top-level parameters, and an OpenAI-compatible
-   * gateway cannot be probed from here.
+   * Verified against the live Cline and Ollama APIs, which is why only those
+   * presets set it: openai.com rejects unknown top-level parameters, and an
+   * OpenAI-compatible gateway cannot be probed from here.
    */
   supportsDisableThinking?: boolean;
+  /**
+   * Field used to skip reasoning, when `supportsDisableThinking` is set.
+   *
+   * Cline reads `reasoning: { enabled: false }` (the default). Ollama Cloud
+   * ignores that object and only honors `reasoning_effort: "none"` — verified
+   * against `https://ollama.com/v1`; `"minimal"`, `"low"`, `think: false` and
+   * `reasoning: { enabled: false }` all keep reasoning.
+   */
+  disableThinkingMode?: DisableThinkingMode;
 }
 
 /**
@@ -120,6 +132,32 @@ function isCommandCodeBaseURL(baseURL: string): boolean {
 /** The session header a URL needs, for presets that do not declare one. */
 function sessionIdHeaderForBaseURL(baseURL: string): string {
   return isCommandCodeBaseURL(baseURL) ? COMMAND_CODE_SESSION_HEADER : "";
+}
+
+/**
+ * Whether a base URL points at Ollama Cloud, whatever preset was chosen.
+ *
+ * `custom` accepts any OpenAI-compatible URL, so a user can reach Ollama
+ * without picking its preset; that setup still needs the Ollama-specific
+ * no-thinking field (see `disableThinkingMode`). A bare host counts too,
+ * because `normalizeBaseURL` completes it to `https://`.
+ */
+function isOllamaBaseURL(baseURL: string): boolean {
+  return /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/)?(?:[^/?#]*\.)?ollama\.com(?:[:/?#]|$)/i.test(
+    baseURL.trim(),
+  );
+}
+
+/** The no-thinking request shape a provider + URL supports, or `null`. */
+function disableThinkingModeFor(
+  provider: ProviderId,
+  baseURL: string,
+): DisableThinkingMode | null {
+  const preset = PROVIDERS[provider];
+  if (preset.supportsDisableThinking) {
+    return preset.disableThinkingMode ?? "reasoning";
+  }
+  return isOllamaBaseURL(baseURL) ? "reasoning_effort" : null;
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
@@ -181,6 +219,11 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     label: "Ollama",
     baseURL: "https://ollama.com/v1",
     model: "deepseek-v4.1-flash",
+    // Ollama Cloud's `deepseek-v4.1-flash` reasons by default and spends hundreds
+    // of completion tokens per request before the three-line answer. Only
+    // `reasoning_effort: "none"` turns that off on the OpenAI-compatible route.
+    supportsDisableThinking: true,
+    disableThinkingMode: "reasoning_effort",
   },
   custom: {
     id: "custom",
@@ -308,11 +351,16 @@ export interface EffectiveProviderConfig {
   /** Ask the provider to stream the answer chunk by chunk. */
   stream: boolean;
   /**
-   * Ask the gateway to skip the reasoning phase. Always `false` for a preset
-   * that does not declare `supportsDisableThinking`, so the field can never
-   * break a provider that would reject it.
+   * Ask the gateway to skip the reasoning phase. Always `false` for a provider
+   * that does not accept a no-thinking field, so the request can never break a
+   * provider that would reject it.
    */
   disableThinking: boolean;
+  /**
+   * Request field used when `disableThinking` is on. Meaningless while it is
+   * off, so the default stays the historical `reasoning` shape.
+   */
+  disableThinkingMode: DisableThinkingMode;
 }
 
 /**
@@ -327,6 +375,7 @@ export function resolveProviderConfig(
   const preset = PROVIDERS[provider];
   const baseURL = (input.baseURL ?? "").trim() || preset.baseURL;
   const model = (input.model ?? "").trim() || preset.model;
+  const disableThinkingMode = disableThinkingModeFor(provider, baseURL);
   return {
     provider,
     apiKey: (input.apiKey ?? "").trim(),
@@ -354,14 +403,18 @@ export function resolveProviderConfig(
         : 30000,
     stream: input.stream !== false,
     disableThinking:
-      Boolean(preset.supportsDisableThinking) &&
-      input.disableThinking !== false,
+      disableThinkingMode !== null && input.disableThinking !== false,
+    disableThinkingMode: disableThinkingMode ?? "reasoning",
   };
 }
 
 /** Whether the settings pane can offer the "disable thinking" switch here. */
-export function canDisableThinking(provider: ProviderId): boolean {
-  return Boolean(PROVIDERS[provider].supportsDisableThinking);
+export function canDisableThinking(
+  provider: ProviderId,
+  baseURL = "",
+): boolean {
+  const resolvedBaseURL = baseURL.trim() || PROVIDERS[provider].baseURL;
+  return disableThinkingModeFor(provider, resolvedBaseURL) !== null;
 }
 
 /** Settings of a scope that may borrow another scope's provider. */

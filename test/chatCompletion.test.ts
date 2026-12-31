@@ -105,6 +105,53 @@ describe("disableThinking in requests", () => {
     expect(JSON.parse(String(init.body)).reasoning).toBeUndefined();
   });
 
+  it("uses reasoning_effort: none for an Ollama endpoint", async () => {
+    resetThinkingSupportCache();
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages,
+      config: {
+        ...resolveProviderConfig({
+          provider: "custom",
+          apiKey: "sk-test",
+          baseURL: "https://ollama.com/v1",
+          model: "deepseek-v4.1-flash",
+        }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    const body = JSON.parse(String(init.body));
+    expect(body.reasoning_effort).toBe("none");
+    expect(body.reasoning).toBeUndefined();
+
+    const off = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages,
+      config: {
+        ...resolveProviderConfig({
+          provider: "custom",
+          apiKey: "sk-test",
+          baseURL: "https://ollama.com/v1",
+          model: "deepseek-v4.1-flash",
+          disableThinking: false,
+        }),
+        stream: false,
+      },
+      fetchImpl: off as unknown as typeof fetch,
+    });
+    const [, offInit] = off.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(offInit.body)).reasoning_effort).toBeUndefined();
+  });
+
   it("retries without the hint when the model mandates reasoning", async () => {
     resetThinkingSupportCache();
     const fetchImpl = vi

@@ -556,10 +556,13 @@ function scopeFieldOwnsRow(key: string, ids: ProviderScopeIds): boolean {
  * scopes share the toggle, hence both are considered.
  */
 function updateThinkingToggle(win: Window): void {
+  const translationProvider = normalizeProviderId(getPref("provider"));
+  const translationURL = String(getPref("baseURL") ?? "");
   const prefetch = parseProviderId(getPref("prefetchProvider"));
+  const prefetchURL = String(getPref("prefetchBaseURL") ?? "");
   const supported =
-    canDisableThinking(normalizeProviderId(getPref("provider"))) ||
-    (!!prefetch && canDisableThinking(prefetch));
+    canDisableThinking(translationProvider, translationURL) ||
+    (!!prefetch && canDisableThinking(prefetch, prefetchURL));
   const input = byId<HTMLInputElement>(win, "disableThinking");
   if (input) {
     input.disabled = !supported;
