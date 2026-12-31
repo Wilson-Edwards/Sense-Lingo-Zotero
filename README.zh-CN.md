@@ -91,18 +91,20 @@ npm run build        # 产物：.scaffold/build/sense-lingo.xpi
 
 打开 `编辑 / Edit` → `设置 / Settings` → `Sense Lingo`：
 
-| 字段           | 填什么                                                                              |
-| -------------- | ----------------------------------------------------------------------------------- |
-| 服务商预设     | `OpenAI` / `DeepSeek` / `ClinePass` / `Command Code` / `Custom (OpenAI compatible)` |
-| API Key        | 对应服务商的 Key（必填）                                                            |
-| 接口地址、模型 | 留空即用预设，也可自行填写                                                          |
+| 字段           | 填什么                                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| 服务商预设     | `OpenAI` / `DeepSeek` / `ClinePass` / `Command Code` / `Ollama` / `OpenCode Go` / `Custom (OpenAI compatible)` |
+| API Key        | 对应服务商的 Key（必填）                                                                                       |
+| 接口地址、模型 | 留空即用预设，也可自行填写                                                                                     |
 
-| provider      | 默认接口地址                             | 默认模型                          |
-| ------------- | ---------------------------------------- | --------------------------------- |
-| `openai`      | `https://api.openai.com/v1`              | `gpt-4o-mini`                     |
-| `deepseek`    | `https://api.deepseek.com/v1`            | `deepseek-chat`                   |
-| `clinepass`   | `https://api.cline.bot/api/v1`           | `cline-pass/deepseek-v4.1-flash`  |
-| `commandcode` | `https://api.commandcode.ai/provider/v1` | `deepseek/deepseek-v4-flash-fast` |
+| provider      | 默认接口地址                                 | 默认模型                          |
+| ------------- | -------------------------------------------- | --------------------------------- |
+| `openai`      | `https://api.openai.com/v1`                  | `gpt-4o-mini`                     |
+| `deepseek`    | `https://api.deepseek.com/v1`                | `deepseek-chat`                   |
+| `clinepass`   | `https://api.cline.bot/api/v1`               | `cline-pass/deepseek-v4.1-flash`  |
+| `commandcode` | `https://api.commandcode.ai/provider/v1`     | `deepseek/deepseek-v4-flash-fast` |
+| `ollama`      | `https://ollama.com/v1`                      | `deepseek-v4.1-flash`             |
+| `opencode`    | `https://opencode.ai/inference/go/openai/v1` | `deepseek-v4.1-flash`             |
 
 每个服务商的 Key / 地址 / 模型会**分别保存**，来回切换不会互相覆盖。
 用本地模型请选 `Custom`，把接口地址指向本地 OpenAI 兼容端点。
@@ -118,6 +120,9 @@ Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取�
 走 chat 接口能用的模型填进下拉（只能走 `/messages` 的 `claude-*` 会被过滤掉）。
 Command Code 的对话接口还要求带会话 id，插件每次请求现生成一个 UUID 放进
 `CommandCode-Session-Id`（模型列表不需要），用户无需配置。
+OpenCode Go 的请求同样会自动带一个 `x-opencode-session` 会话 id（每次请求新生成，
+无需配置）；点 **获取模型** 时只保留下拉里 `type: "chat"` 的条目，目录里的
+decision / embedding 模型会被过滤掉。
 
 ### 3. 开始使用
 
@@ -174,25 +179,25 @@ Command Code 的对话接口还要求带会话 id，插件每次请求现生成�
 设置入口：`编辑 / Edit` → `设置 / Settings` → `Sense Lingo`。
 完整 27 项、服务商隔离机制与 `about:config` 改法见 **[配置项参考](docs/configuration.md)**。
 
-| 设置              | 默认       | 作用                                                           |
-| ----------------- | ---------- | -------------------------------------------------------------- |
-| 服务商预设        | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `custom` |
-| API Key           | 空         | 必填，以明文保存在 Zotero prefs                                |
-| 接口地址 / 模型   | 空         | 留空即用预设；只写主机名会自动补 `/v1`                         |
-| 温度              | `0.3`      | 越低越稳定，翻译建议 0～0.5                                    |
-| 最大 tokens       | `1024`     | 单次回复上限                                                   |
-| 判定方式          | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                       |
-| 最大词数 / 字符数 | `3` / `40` | 超过则按「句」处理                                             |
-| 划词带出所在句    | 开         | 关闭后等同词典式直译                                           |
-| 划句带出前后句    | 关         | 开启后会多带前后各一句，token 增加                             |
-| 单句上下文上限    | `400`      | 超出截断并在面板提示                                           |
-| 弹窗按钮          | 开         | 是否在划词弹窗注入「翻译」按钮                                 |
-| 自动翻译          | 关         | 选中即翻译，按钮隐藏                                           |
-| 快捷键            | 开         | `Ctrl/⌘ + Shift + T`                                           |
-| 弹窗字号          | `12`       | 8–32 px                                                        |
-| 请求超时          | `30000`    | 毫秒；超时提示重试                                             |
-| 流式输出          | 开         | 默认开启；边生成边显示，超时按空闲时间计算                     |
-| 调试日志          | 开         | 输出到 `帮助 → 调试输出`和数据目录中的日志文件                 |
+| 设置              | 默认       | 作用                                                                                   |
+| ----------------- | ---------- | -------------------------------------------------------------------------------------- |
+| 服务商预设        | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `opencode` / `custom` |
+| API Key           | 空         | 必填，以明文保存在 Zotero prefs                                                        |
+| 接口地址 / 模型   | 空         | 留空即用预设；只写主机名会自动补 `/v1`                                                 |
+| 温度              | `0.3`      | 越低越稳定，翻译建议 0～0.5                                                            |
+| 最大 tokens       | `1024`     | 单次回复上限                                                                           |
+| 判定方式          | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                                               |
+| 最大词数 / 字符数 | `3` / `40` | 超过则按「句」处理                                                                     |
+| 划词带出所在句    | 开         | 关闭后等同词典式直译                                                                   |
+| 划句带出前后句    | 关         | 开启后会多带前后各一句，token 增加                                                     |
+| 单句上下文上限    | `400`      | 超出截断并在面板提示                                                                   |
+| 弹窗按钮          | 开         | 是否在划词弹窗注入「翻译」按钮                                                         |
+| 自动翻译          | 关         | 选中即翻译，按钮隐藏                                                                   |
+| 快捷键            | 开         | `Ctrl/⌘ + Shift + T`                                                                   |
+| 弹窗字号          | `12`       | 8–32 px                                                                                |
+| 请求超时          | `30000`    | 毫秒；超时提示重试                                                                     |
+| 流式输出          | 开         | 默认开启；边生成边显示，超时按空闲时间计算                                             |
+| 调试日志          | 开         | 输出到 `帮助 → 调试输出`和数据目录中的日志文件                                         |
 
 > 目标语言 `targetLang` 默认 `zh-CN`，目前未出现在设置页，可在 `about:config` 里修改
 > `extensions.zotero.sense-lingo.targetLang`。

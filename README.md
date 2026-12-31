@@ -102,18 +102,20 @@ Install that xpi through the same menu. Requires **Zotero 7.0 – 11.x**; see
 
 Open `Edit` → `Settings` → `Sense Lingo`:
 
-| Field           | What to enter                                                                       |
-| --------------- | ----------------------------------------------------------------------------------- |
-| Provider preset | `OpenAI` / `DeepSeek` / `ClinePass` / `Command Code` / `Custom (OpenAI compatible)` |
-| API Key         | The key for that provider (required)                                                |
-| Base URL, Model | Leave blank to use the preset; fill them in for a custom endpoint                   |
+| Field           | What to enter                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| Provider preset | `OpenAI` / `DeepSeek` / `ClinePass` / `Command Code` / `Ollama` / `OpenCode Go` / `Custom (OpenAI compatible)` |
+| API Key         | The key for that provider (required)                                                                           |
+| Base URL, Model | Leave blank to use the preset; fill them in for a custom endpoint                                              |
 
-| provider      | Default base URL                         | Default model                     |
-| ------------- | ---------------------------------------- | --------------------------------- |
-| `openai`      | `https://api.openai.com/v1`              | `gpt-4o-mini`                     |
-| `deepseek`    | `https://api.deepseek.com/v1`            | `deepseek-chat`                   |
-| `clinepass`   | `https://api.cline.bot/api/v1`           | `cline-pass/deepseek-v4.1-flash`  |
-| `commandcode` | `https://api.commandcode.ai/provider/v1` | `deepseek/deepseek-v4-flash-fast` |
+| provider      | Default base URL                             | Default model                     |
+| ------------- | -------------------------------------------- | --------------------------------- |
+| `openai`      | `https://api.openai.com/v1`                  | `gpt-4o-mini`                     |
+| `deepseek`    | `https://api.deepseek.com/v1`                | `deepseek-chat`                   |
+| `clinepass`   | `https://api.cline.bot/api/v1`               | `cline-pass/deepseek-v4.1-flash`  |
+| `commandcode` | `https://api.commandcode.ai/provider/v1`     | `deepseek/deepseek-v4-flash-fast` |
+| `ollama`      | `https://ollama.com/v1`                      | `deepseek-v4.1-flash`             |
+| `opencode`    | `https://opencode.ai/inference/go/openai/v1` | `deepseek-v4.1-flash`             |
 
 Credentials (key / URL / model) are stored **per provider**, so switching back and forth never
 overwrites the other one. For a local model, choose `Custom` and point the base URL at a local
@@ -128,6 +130,9 @@ Command Code lists its `provider/model` catalogue at `GET /models`, so **Fetch m
 dropdown with every chat-completions model that key can call (its `/messages`-only Claude ids are
 filtered out). Command Code requires a conversation id, so each request carries a freshly generated
 `CommandCode-Session-Id` (a UUID; the model list needs none) — nothing to configure.
+OpenCode Go requests automatically carry a freshly generated `x-opencode-session` id, and
+**Fetch models** keeps only `type: "chat"` entries from its catalogue (decision and
+embedding models are filtered out).
 
 ### 3. Translate something
 
@@ -196,25 +201,25 @@ Settings live under `Edit` → `Settings` → `Sense Lingo`. The full 27-key ref
 isolation and `about:config` recipes are in
 **[the configuration reference](docs/configuration.md)** (Chinese).
 
-| Setting             | Default    | Purpose                                                                         |
-| ------------------- | ---------- | ------------------------------------------------------------------------------- |
-| Provider preset     | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `custom`                  |
-| API Key             | empty      | Required; stored in plain text in Zotero prefs                                  |
-| Base URL / Model    | empty      | Blank = preset; a bare host gets `/v1` appended automatically                   |
-| Temperature         | `0.3`      | Lower is more stable; 0–0.5 is recommended for translation                      |
-| Max tokens          | `1024`     | Upper bound for one response                                                    |
-| Kind detection mode | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                                        |
-| Max words / chars   | `3` / `40` | Above these, a selection is treated as a sentence                               |
-| Word mode context   | on         | Off = dictionary-style lookup without the containing sentence                   |
-| Sentence neighbours | off        | Adds one sentence before and after (more tokens)                                |
-| Max sentence chars  | `400`      | Context is truncated beyond this, and the panel says so                         |
-| Popup button        | on         | Inject the “Translate” button into the selection popup                          |
-| Auto-translate      | off        | Translate on selection and hide the button                                      |
-| Shortcut            | on         | `Ctrl/⌘ + Shift + T`                                                            |
-| Popup font size     | `12`       | 8–32 px                                                                         |
-| Request timeout     | `30000`    | Milliseconds; timeouts surface a retry hint                                     |
-| Streaming           | on         | On by default; text appears as it is generated, timeout counts idle time        |
-| Debug logging       | on         | Writes details to `Help → Debug Output Logging` and the data directory log file |
+| Setting             | Default    | Purpose                                                                                |
+| ------------------- | ---------- | -------------------------------------------------------------------------------------- |
+| Provider preset     | `openai`   | `openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `opencode` / `custom` |
+| API Key             | empty      | Required; stored in plain text in Zotero prefs                                         |
+| Base URL / Model    | empty      | Blank = preset; a bare host gets `/v1` appended automatically                          |
+| Temperature         | `0.3`      | Lower is more stable; 0–0.5 is recommended for translation                             |
+| Max tokens          | `1024`     | Upper bound for one response                                                           |
+| Kind detection mode | `auto`     | `auto` / `alwaysWord` / `alwaysSentence`                                               |
+| Max words / chars   | `3` / `40` | Above these, a selection is treated as a sentence                                      |
+| Word mode context   | on         | Off = dictionary-style lookup without the containing sentence                          |
+| Sentence neighbours | off        | Adds one sentence before and after (more tokens)                                       |
+| Max sentence chars  | `400`      | Context is truncated beyond this, and the panel says so                                |
+| Popup button        | on         | Inject the “Translate” button into the selection popup                                 |
+| Auto-translate      | off        | Translate on selection and hide the button                                             |
+| Shortcut            | on         | `Ctrl/⌘ + Shift + T`                                                                   |
+| Popup font size     | `12`       | 8–32 px                                                                                |
+| Request timeout     | `30000`    | Milliseconds; timeouts surface a retry hint                                            |
+| Streaming           | on         | On by default; text appears as it is generated, timeout counts idle time               |
+| Debug logging       | on         | Writes details to `Help → Debug Output Logging` and the data directory log file        |
 
 > `targetLang` defaults to `zh-CN` and is not exposed in the settings pane yet. Change it via
 > `about:config`: `extensions.zotero.sense-lingo.targetLang`.

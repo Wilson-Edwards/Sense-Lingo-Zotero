@@ -28,12 +28,12 @@
 
 | 键                         | 类型         | 默认值     | 设置页 | 说明                                                                                                                                             |
 | -------------------------- | ------------ | ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `provider`                 | string       | `openai`   | ✅     | 服务商预设：`openai` / `deepseek` / `clinepass` / `commandcode` / `custom`                                                                       |
+| `provider`                 | string       | `openai`   | ✅     | 服务商预设：`openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `opencode` / `custom`                                               |
 | `apiKey`                   | string       | `""`       | ✅     | API Key。以**明文**保存在 prefs 中，见 [隐私与安全](../README.zh-CN.md#隐私与安全)                                                               |
 | `baseURL`                  | string       | `""`       | ✅     | 接口地址；留空使用预设。只写主机名时自动补 `/v1`，末尾斜杠会被去掉                                                                               |
 | `model`                    | string       | `""`       | ✅     | 模型名，如 `gpt-4o-mini` / `deepseek-chat` / `cline-pass/glm-5.3`；留空使用预设，可点「获取模型」拉取                                            |
 | `providerConfigs`          | string(JSON) | `""`       | —      | 按服务商分别保存的 `apiKey` / `baseURL` / `model`，切换预设时自动写入 / 读出                                                                     |
-| `prefetchProvider`         | string       | `""`       | ✅     | **预处理服务商**：留空 = 跟随点击翻译的服务商；也可选 `openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `custom`                  |
+| `prefetchProvider`         | string       | `""`       | ✅     | **预处理服务商**：留空 = 跟随点击翻译的服务商；也可选 `openai` / `deepseek` / `clinepass` / `commandcode` / `ollama` / `opencode` / `custom`     |
 | `prefetchApiKey`           | string       | `""`       | ✅     | 预处理服务商自己的 API Key（`prefetchProvider` 为空时不生效）                                                                                    |
 | `prefetchBaseURL`          | string       | `""`       | ✅     | 预处理服务商的接口地址；留空使用该预设                                                                                                           |
 | `prefetchModel`            | string       | `""`       | ✅     | 预处理服务商的模型；留空使用该预设，可点「获取模型」拉取                                                                                         |
@@ -69,13 +69,15 @@
 
 ## 服务商预设
 
-| provider      | baseURL                                  | 默认 model                        |
-| ------------- | ---------------------------------------- | --------------------------------- |
-| `openai`      | `https://api.openai.com/v1`              | `gpt-4o-mini`                     |
-| `deepseek`    | `https://api.deepseek.com/v1`            | `deepseek-chat`                   |
-| `clinepass`   | `https://api.cline.bot/api/v1`           | `cline-pass/deepseek-v4.1-flash`  |
-| `commandcode` | `https://api.commandcode.ai/provider/v1` | `deepseek/deepseek-v4-flash-fast` |
-| `custom`      | 用户填写                                 | 用户填写                          |
+| provider      | baseURL                                      | 默认 model                        |
+| ------------- | -------------------------------------------- | --------------------------------- |
+| `openai`      | `https://api.openai.com/v1`                  | `gpt-4o-mini`                     |
+| `deepseek`    | `https://api.deepseek.com/v1`                | `deepseek-chat`                   |
+| `clinepass`   | `https://api.cline.bot/api/v1`               | `cline-pass/deepseek-v4.1-flash`  |
+| `commandcode` | `https://api.commandcode.ai/provider/v1`     | `deepseek/deepseek-v4-flash-fast` |
+| `ollama`      | `https://ollama.com/v1`                      | `deepseek-v4.1-flash`             |
+| `opencode`    | `https://opencode.ai/inference/go/openai/v1` | `deepseek-v4.1-flash`             |
+| `custom`      | 用户填写                                     | 用户填写                          |
 
 - `apiKey` 是必填项，`custom` 也不例外。
 - `custom` 只要兼容 OpenAI 的 `POST {baseURL}/chat/completions` 即可（自建网关、Ollama、LM Studio 等）。
@@ -103,6 +105,13 @@
   对话、沿用同一个值。`GET /models` 不需要这个头（实测即使 Key 无效也能取到目录），模型列表请求
   不带它。用 `custom` 预设把地址填成 `api.commandcode.ai` 时同样会自动补上。
   该头不在「固定请求头」里——固定值无法表达「每段对话换一个」。
+- `opencode` 使用 OpenCode Go 订阅的 OpenAI 兼容端点
+  （`https://opencode.ai/inference/go/openai/v1`，`Authorization: Bearer <key>`，
+  Key 在 `opencode.ai/console` 的 Go 订阅 / 个人 API Key 处获取）。
+  Go 要求每段对话带一个稳定的 `x-opencode-session`，本插件每次请求现生成一个 UUID v4 放进该头，
+  无需配置。模型表 `…/go/openai/v1/models` 会混合列出 chat、decision、embedding 等模型，
+  插件只保留 `type: "chat"` 的条目（没有 `type` 字段的条目照常保留）。
+  该预设不提供「禁止思考」开关——OpenCode 的关闭思考字段尚未实测确认。
 
 - 设置页的 **模型** 是一个下拉框，打开设置页或切换服务商时就会填好：
   普通预设先用该服务商 `/models` 的清单，ClinePass 则直接列出预设里那 10 个实测可跑的

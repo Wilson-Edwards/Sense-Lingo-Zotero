@@ -11,6 +11,7 @@ import {
 import {
   CLINE_PASS_MODELS,
   COMMAND_CODE_SESSION_HEADER,
+  OPENCODE_SESSION_HEADER,
   PROVIDERS,
   canDisableThinking,
   modelChoices,
@@ -305,6 +306,76 @@ describe("ollama preset", () => {
   });
 });
 
+describe("opencode preset", () => {
+  it("uses the OpenCode Go base URL and its default model", () => {
+    const resolved = resolveProviderConfig({ provider: "opencode" });
+    expect(resolved.baseURL).toBe("https://opencode.ai/inference/go/openai/v1");
+    expect(resolved.model).toBe("deepseek-v4.1-flash");
+    expect(resolved.modelsPath).toBe("/models");
+    expect(resolved.modelType).toBe("chat");
+    expect(resolved.headers).toEqual({});
+    expect(resolved.disableThinking).toBe(false);
+  });
+
+  it("declares the session header Go asks for", () => {
+    const resolved = resolveProviderConfig({ provider: "opencode" });
+    expect(resolved.sessionIdHeader).toBe(OPENCODE_SESSION_HEADER);
+    expect(OPENCODE_SESSION_HEADER).toBe("x-opencode-session");
+  });
+
+  it("sends a conversation id with a chat completion", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages: [{ role: "user", content: "hello" }],
+      config: {
+        ...resolveProviderConfig({ provider: "opencode", apiKey: "k" }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe(
+      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    );
+    const sessionId = (init.headers as Record<string, string>)[
+      OPENCODE_SESSION_HEADER
+    ];
+    expect(sessionId).toMatch(/^[\x20-\x7e]{1,256}$/);
+  });
+
+  it("keeps only chat entries from the Go catalogue", async () => {
+    // What opencode.ai/inference/go answers: chat models alongside decision
+    // and embedding entries that cannot be called on chat completions.
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        object: "list",
+        data: [
+          { id: "deepseek-v4.1-flash", type: "chat" },
+          { id: "jev-1.14", type: "decision" },
+          { id: "text-embedding-3-small", type: "embedding" },
+          { id: "no-type-declared" },
+        ],
+      }),
+    );
+    const ids = await fetchModelIds({
+      config: resolveProviderConfig({ provider: "opencode", apiKey: "k" }),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(ids).toEqual(["deepseek-v4.1-flash", "no-type-declared"]);
+    const [url] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://opencode.ai/inference/go/openai/v1/models");
+  });
+
+  it("normalizes the provider id", () => {
+    expect(normalizeProviderId("opencode")).toBe("opencode");
+  });
+});
+
 describe("presetModelIds", () => {
   it("offers the verified ClinePass models in the settings pane", () => {
     const ids = presetModelIds("clinepass");
@@ -463,6 +534,27 @@ describe("parseModelIds", () => {
       "messages-only",
       "chat-model",
       "no-metadata",
+    ]);
+  });
+
+  it("filters by declared model type but keeps undeclared ids", () => {
+    const payload = {
+      data: [
+        { id: "chat-model", type: "chat" },
+        { id: "embedding-model", type: "embedding" },
+        { id: "decision-model", type: "decision" },
+        { id: "no-type" },
+      ],
+    };
+    expect(parseModelIds(payload, "", "chat")).toEqual([
+      "chat-model",
+      "no-type",
+    ]);
+    expect(parseModelIds(payload)).toEqual([
+      "chat-model",
+      "embedding-model",
+      "decision-model",
+      "no-type",
     ]);
   });
 

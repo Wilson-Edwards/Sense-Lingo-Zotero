@@ -8,7 +8,13 @@
  */
 
 export type ProviderId =
-  "openai" | "deepseek" | "clinepass" | "commandcode" | "ollama" | "custom";
+  | "openai"
+  | "deepseek"
+  | "clinepass"
+  | "commandcode"
+  | "ollama"
+  | "opencode"
+  | "custom";
 
 /** Request field that turns a model's reasoning phase off. */
 export type DisableThinkingMode = "reasoning" | "reasoning_effort";
@@ -55,6 +61,14 @@ export interface ProviderPreset {
    * so suggestions are filtered down to this prefix.
    */
   modelPrefix?: string;
+  /**
+   * Only catalogue entries declaring this `type` are offered.
+   *
+   * OpenCode Go's `/models` mixes chat models with decision and embedding ones
+   * (`type: "decision"`, `type: "embedding"`); only `type: "chat"` is callable
+   * through the chat-completions API. An entry that declares no `type` is kept.
+   */
+  modelType?: string;
   /**
    * Ids known to work with a valid key, offered when the catalogue endpoint has
    * nothing inside `modelPrefix`.
@@ -114,6 +128,15 @@ export const CLINE_PASS_MODELS: readonly string[] = [
  * `x-session-affinity`, …), so a plain HTTP client has to set it itself.
  */
 export const COMMAND_CODE_SESSION_HEADER = "CommandCode-Session-Id";
+
+/**
+ * OpenCode Go's conversation header.
+ *
+ * Go asks clients to send a stable `x-opencode-session` per conversation so it
+ * can optimize routing and prompt caching; one request here is one conversation,
+ * so the client mints a fresh value per request.
+ */
+export const OPENCODE_SESSION_HEADER = "x-opencode-session";
 
 /**
  * Whether a base URL points at Command Code, whatever preset was chosen.
@@ -225,6 +248,16 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     supportsDisableThinking: true,
     disableThinkingMode: "reasoning_effort",
   },
+  opencode: {
+    id: "opencode",
+    label: "OpenCode Go",
+    // Go models also answer through the other translated APIs, but the OpenAI
+    // chat-completions route is the one this client speaks.
+    baseURL: "https://opencode.ai/inference/go/openai/v1",
+    model: "deepseek-v4.1-flash",
+    sessionIdHeader: OPENCODE_SESSION_HEADER,
+    modelType: "chat",
+  },
   custom: {
     id: "custom",
     label: "Custom (OpenAI compatible)",
@@ -239,6 +272,7 @@ export const PROVIDER_IDS: ProviderId[] = [
   "clinepass",
   "commandcode",
   "ollama",
+  "opencode",
   "custom",
 ];
 
@@ -247,6 +281,7 @@ export function normalizeProviderId(raw: unknown): ProviderId {
     raw === "clinepass" ||
     raw === "commandcode" ||
     raw === "ollama" ||
+    raw === "opencode" ||
     raw === "custom"
     ? raw
     : "openai";
@@ -343,6 +378,8 @@ export interface EffectiveProviderConfig {
   requiredEndpoint: string;
   /** Only ids with this prefix are usable, e.g. `cline-pass/`. */
   modelPrefix: string;
+  /** Only catalogue entries declaring this `type` are kept, or `""` for all. */
+  modelType: string;
   /** Ids to offer when the catalogue has nothing inside `modelPrefix`. */
   fallbackModels: readonly string[];
   temperature: number;
@@ -387,6 +424,7 @@ export function resolveProviderConfig(
     modelsPath: preset.modelsPath ?? "/models",
     requiredEndpoint: preset.requiredEndpoint ?? "",
     modelPrefix: preset.modelPrefix ?? "",
+    modelType: preset.modelType ?? "",
     fallbackModels: preset.fallbackModels ?? [],
     temperature:
       typeof input.temperature === "number" &&

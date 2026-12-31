@@ -197,6 +197,8 @@ interface ModelEntry {
    * A gateway that serves everything usually omits the field entirely.
    */
   endpoints?: string[];
+  /** Kind of model as declared by the catalogue, e.g. `chat` or `embedding`. */
+  type?: string;
 }
 
 function endpointsOf(record: Record<string, unknown>): string[] | undefined {
@@ -205,6 +207,10 @@ function endpointsOf(record: Record<string, unknown>): string[] | undefined {
     return undefined;
   }
   return raw.filter((path): path is string => typeof path === "string");
+}
+
+function typeOf(record: Record<string, unknown>): string | undefined {
+  return typeof record.type === "string" ? record.type : undefined;
 }
 
 /**
@@ -229,7 +235,11 @@ function collectModelEntries(value: unknown, depth: number): ModelEntry[] {
         for (const key of ["id", "model", "slug", "name"] as const) {
           if (typeof record[key] === "string") {
             return [
-              { id: record[key] as string, endpoints: endpointsOf(record) },
+              {
+                id: record[key] as string,
+                endpoints: endpointsOf(record),
+                type: typeOf(record),
+              },
             ];
           }
         }
@@ -273,17 +283,23 @@ function collectModelEntries(value: unknown, depth: number): ModelEntry[] {
  * ids answer `must be called via /provider/v1/messages` on the chat route, so
  * they must not be offered. An id whose entry declares no endpoints is kept:
  * most gateways omit the field and serve everything.
+ *
+ * `modelType` keeps only entries that declare that kind: OpenCode Go's
+ * catalogue mixes chat models with decision and embedding ones (`type`).
+ * Entries without a `type` are kept for the same reason as above.
  */
 export function parseModelIds(
   payload: unknown,
   requiredEndpoint = "",
+  modelType = "",
 ): string[] {
   const ids = collectModelEntries(payload, 0)
     .filter(
       (entry) =>
-        !requiredEndpoint ||
-        !entry.endpoints?.length ||
-        entry.endpoints.includes(requiredEndpoint),
+        (!requiredEndpoint ||
+          !entry.endpoints?.length ||
+          entry.endpoints.includes(requiredEndpoint)) &&
+        (!modelType || !entry.type || entry.type === modelType),
     )
     .map((entry) => entry.id.trim())
     .filter(Boolean);
@@ -1193,6 +1209,7 @@ export async function fetchModelIds(
     const listed = parseModelIds(
       parseJsonBody(await response.text()),
       config.requiredEndpoint,
+      config.modelType,
     );
     const ids = selectModelIds(
       listed,
