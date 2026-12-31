@@ -126,7 +126,8 @@ refreshes the list once: ClinePass has no catalogue of its own (`/api/v1/cline-p
 to the preset list. Its requests automatically carry `X-Response-Format: openai`.
 Command Code lists its `provider/model` catalogue at `GET /models`, so **Fetch models** fills the
 dropdown with every chat-completions model that key can call (its `/messages`-only Claude ids are
-filtered out).
+filtered out). Command Code requires a conversation id, so each request carries a freshly generated
+`CommandCode-Session-Id` (a UUID; the model list needs none) — nothing to configure.
 
 ### 3. Translate something
 

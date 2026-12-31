@@ -3,7 +3,8 @@
  *
  * OpenAI, DeepSeek and ClinePass all speak the OpenAI chat-completions
  * protocol, so one client covers them; a preset is a default base URL, a
- * default model and — for gateways that need it — extra request headers.
+ * default model and — for gateways that need it — extra request headers plus a
+ * header that names the conversation.
  */
 
 export type ProviderId =
@@ -20,6 +21,17 @@ export interface ProviderPreset {
    * `choices[0].message.content` shape instead of the legacy `data` wrapper.
    */
   headers?: Record<string, string>;
+  /**
+   * Header that has to carry one id per conversation.
+   *
+   * Command Code rejects `/chat/completions` (and `/responses`, `/messages`)
+   * with `400 session_id_required` unless `CommandCode-Session-Id` is set: one
+   * stable value per conversation, any printable ASCII up to 256 characters,
+   * and a new value for the next conversation. A constant cannot express that,
+   * so the value is deliberately not part of `headers` — the client mints one
+   * per request (see `createSessionId` in client.ts). `/models` needs none.
+   */
+  sessionIdHeader?: string;
   /**
    * Path (relative to `baseURL`) of the model list, when the provider does not
    * expose it at the usual `/models`.
@@ -82,6 +94,34 @@ export const CLINE_PASS_MODELS: readonly string[] = [
   "cline-pass/qwen3.8-max",
 ];
 
+/**
+ * Command Code's conversation header.
+ *
+ * The API checks this one first and only then falls back to the header the
+ * surrounding coding agent sends (`X-Claude-Code-Session-Id`, `session-id`,
+ * `x-session-affinity`, …), so a plain HTTP client has to set it itself.
+ */
+export const COMMAND_CODE_SESSION_HEADER = "CommandCode-Session-Id";
+
+/**
+ * Whether a base URL points at Command Code, whatever preset was chosen.
+ *
+ * `custom` accepts any OpenAI-compatible URL, so a user can reach the gateway
+ * without picking its preset; the request would then fail with an opaque
+ * `400 session_id_required`. Matching the host keeps that setup working. A
+ * bare host counts too, because `normalizeBaseURL` completes it to `https://`.
+ */
+function isCommandCodeBaseURL(baseURL: string): boolean {
+  return /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/)?(?:[^/?#]*\.)?api\.commandcode\.ai(?:[:/?#]|$)/i.test(
+    baseURL.trim(),
+  );
+}
+
+/** The session header a URL needs, for presets that do not declare one. */
+function sessionIdHeaderForBaseURL(baseURL: string): string {
+  return isCommandCodeBaseURL(baseURL) ? COMMAND_CODE_SESSION_HEADER : "";
+}
+
 export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
   openai: {
     id: "openai",
@@ -128,6 +168,9 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     // The shared catalogue also lists Claude ids that only answer on
     // `/messages`; keep the dropdown to what this client can call.
     requiredEndpoint: "/chat/completions",
+    // A chat request without a conversation id is refused with
+    // `400 session_id_required` (and not billed); the client fills this in.
+    sessionIdHeader: COMMAND_CODE_SESSION_HEADER,
     // The endpoint answers in OpenAI's chat-completions shape, but
     // `reasoning: { enabled: false }` (and `reasoning.effort: "minimal"`) is
     // accepted and then ignored — reasoning tokens stay identical — so the
@@ -238,6 +281,11 @@ export interface EffectiveProviderConfig {
   model: string;
   /** Extra headers the preset needs on every request (e.g. ClinePass). */
   headers: Record<string, string>;
+  /**
+   * Header that must carry a per-conversation id, or `""` when this endpoint
+   * does not need one. The client generates the value per request.
+   */
+  sessionIdHeader: string;
   /** Path of the model list relative to `baseURL`, e.g. `/models`. */
   modelsPath: string;
   /** Endpoint a listed model must serve, or `""` to keep the whole list. */
@@ -277,6 +325,8 @@ export function resolveProviderConfig(
     baseURL,
     model,
     headers: { ...(preset.headers ?? {}) },
+    sessionIdHeader:
+      preset.sessionIdHeader ?? sessionIdHeaderForBaseURL(baseURL),
     modelsPath: preset.modelsPath ?? "/models",
     requiredEndpoint: preset.requiredEndpoint ?? "",
     modelPrefix: preset.modelPrefix ?? "",

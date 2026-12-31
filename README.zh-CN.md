@@ -116,6 +116,8 @@ ClinePass 直接列出预设里那 10 个实测可用的 slug（打开即可选�
 `X-Response-Format: openai` 请求头。
 Command Code 的 `GET /models` 会返回 `provider/model` 目录，点 **获取模型** 即可把当前 Key
 走 chat 接口能用的模型填进下拉（只能走 `/messages` 的 `claude-*` 会被过滤掉）。
+Command Code 的对话接口还要求带会话 id，插件每次请求现生成一个 UUID 放进
+`CommandCode-Session-Id`（模型列表不需要），用户无需配置。
 
 ### 3. 开始使用
 

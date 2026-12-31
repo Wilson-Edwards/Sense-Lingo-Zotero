@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LlmError,
   chatCompletion,
+  createSessionId,
   resetThinkingSupportCache,
 } from "../src/modules/llm/client";
 import {
+  COMMAND_CODE_SESSION_HEADER,
   isConfigured,
   normalizeProviderId,
   resolveProviderConfig,
@@ -320,6 +322,104 @@ describe("provider presets", () => {
     expect(
       resolveProviderConfig({ provider: "openai", stream: false }).stream,
     ).toBe(false);
+  });
+});
+
+describe("session ids", () => {
+  const commandConfig = {
+    ...resolveProviderConfig({ provider: "commandcode", apiKey: "k" }),
+    stream: false,
+  };
+
+  function sessionIdOf(init: RequestInit): string | undefined {
+    return (init.headers as Record<string, string>)[
+      COMMAND_CODE_SESSION_HEADER
+    ];
+  }
+
+  it("mints a UUID-shaped id that the gateway accepts", () => {
+    const id = createSessionId();
+    expect(id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    // Printable ASCII and well inside the documented 256-character limit.
+    expect(id.length).toBeLessThanOrEqual(256);
+    expect(createSessionId()).not.toBe(id);
+  });
+
+  it("is stable inside one conversation and new for the next", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    const doFetch = fetchImpl as unknown as typeof fetch;
+    await chatCompletion({
+      messages,
+      config: commandConfig,
+      fetchImpl: doFetch,
+    });
+    await chatCompletion({
+      messages,
+      config: commandConfig,
+      fetchImpl: doFetch,
+    });
+
+    const first = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const second = fetchImpl.mock.calls[1] as unknown as [string, RequestInit];
+    expect(first[0]).toBe(
+      "https://api.commandcode.ai/provider/v1/chat/completions",
+    );
+    expect(sessionIdOf(first[1])).toBeTruthy();
+    // One request per translation means one conversation per request.
+    expect(sessionIdOf(second[1])).not.toBe(sessionIdOf(first[1]));
+  });
+
+  it("reuses the id when the same conversation is retried", async () => {
+    resetThinkingSupportCache();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: "Reasoning is mandatory for this endpoint" },
+          500,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+      );
+    await chatCompletion({
+      messages,
+      config: {
+        ...resolveProviderConfig({
+          provider: "clinepass",
+          apiKey: "k",
+          baseURL: "https://api.commandcode.ai/provider/v1",
+          model: "cline-pass/glm-5.3",
+        }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const attempts = fetchImpl.mock.calls.map(
+      (call) => (call as unknown as [string, RequestInit])[1],
+    );
+    expect(attempts).toHaveLength(2);
+    expect(sessionIdOf(attempts[1])).toBe(sessionIdOf(attempts[0]));
+  });
+
+  it("sends nothing to a provider that does not ask for it", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages,
+      config,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(sessionIdOf(init)).toBeUndefined();
   });
 });
 

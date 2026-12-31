@@ -162,9 +162,10 @@ export interface TranslateInput {
   /**
    * Lazy accessor for candidate texts from the live reader view(s). Only called
    * when the attachment has no usable cached text, because reading `innerText`
-   * from several documents is not free.
+   * from several documents is not free. Iterated lazily: stop consuming as soon
+   * as a candidate resolves so the expensive whole-document scan never runs.
    */
-  getLocalTexts?: () => string[];
+  getLocalTexts?: () => Iterable<string>;
   /**
    * Text immediately before/after the selection, captured from the DOM. Used to
    * pick the right occurrence when the selected text appears more than once.

@@ -45,6 +45,24 @@ function textOf(element: Element): string {
   return sourceTextOfElement(element);
 }
 
+/**
+ * Zotero's EPUB view sanitizes section XHTML by renaming `html`/`body` to
+ * `replaced-html`/`replaced-body` and mounting every section into one
+ * `.sections` container. Those wrappers are not content blocks: walking up
+ * past them would clone the entire rendered book (in scrolled mode, all
+ * sections) on every selection. Treat them like the real document boundary.
+ */
+function isDocumentBoundary(element: Element): boolean {
+  const tag = element.tagName.toLowerCase();
+  return (
+    tag === "body" ||
+    tag === "html" ||
+    tag === "replaced-body" ||
+    tag === "replaced-html" ||
+    element.classList.contains("sections")
+  );
+}
+
 function containingElement(range: Range): Element | null {
   const node = range.startContainer;
   let element: Element | null =
@@ -55,9 +73,13 @@ function containingElement(range: Range): Element | null {
   while (
     element &&
     !CONTEXT_TAGS.has(element.tagName.toLowerCase()) &&
+    !isDocumentBoundary(element) &&
     element.parentElement
   ) {
     element = element.parentElement;
+  }
+  if (!element || isDocumentBoundary(element)) {
+    return null;
   }
   return element;
 }
@@ -104,19 +126,22 @@ export function readSelectionAnchorFromRange(range: Range): SelectionAnchor {
 
     const seen = new Set<string>();
     for (let depth = 0; element && depth < MAX_ANCESTORS; depth += 1) {
-      const tag = element.tagName.toLowerCase();
-      if (tag === "body" || tag === "html") {
+      if (isDocumentBoundary(element)) {
         break;
       }
-      const text = textOf(element);
-      if (
-        CONTEXT_TAGS.has(tag) &&
-        text.length >= MIN_CONTEXT_LENGTH &&
-        text.length <= MAX_CONTEXT_LENGTH &&
-        !seen.has(text)
-      ) {
-        seen.add(text);
-        anchor.contexts.push(text);
+      const tag = element.tagName.toLowerCase();
+      // Only block ancestors are useful contexts. Cloning inline wrappers (and
+      // Zotero's replaced-* nodes) costs a subtree copy for nothing.
+      if (CONTEXT_TAGS.has(tag)) {
+        const text = textOf(element);
+        if (
+          text.length >= MIN_CONTEXT_LENGTH &&
+          text.length <= MAX_CONTEXT_LENGTH &&
+          !seen.has(text)
+        ) {
+          seen.add(text);
+          anchor.contexts.push(text);
+        }
       }
       element = element.parentElement;
     }

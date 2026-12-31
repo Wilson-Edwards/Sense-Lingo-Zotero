@@ -34,26 +34,30 @@ export interface ReaderTarget {
  *
  * For EPUB the content lives in nested iframes (epub.js renders one per
  * section), so a single `doc.body.innerText` only yields UI chrome.
+ *
+ * This is a lazy iterator on purpose: reading the live reader documents
+ * extracts (and clones) the whole rendered book, which in Zotero's scrolled
+ * EPUB mode means every section of the book. The anchor blocks almost always
+ * already contain the selected sentence, so the document scan must only run
+ * when the caller keeps asking for more candidates.
  */
-export function readerTexts(target: ReaderTarget): string[] {
-  const results: string[] = [];
+export function* readerTexts(target: ReaderTarget): Generator<string> {
   const seen = new Set<string>();
-  const push = (texts: string[]) => {
+  const push = function* (texts: Iterable<string>): Generator<string> {
     for (const text of texts) {
       if (!seen.has(text)) {
         seen.add(text);
-        results.push(text);
+        yield text;
       }
     }
   };
 
-  push(target.anchor?.contexts ?? []);
-  push(collectDocumentTexts(target.doc));
+  yield* push(target.anchor?.contexts ?? []);
+  yield* push(collectDocumentTexts(target.doc));
   const readerDoc = target.reader?._iframeWindow?.document;
   if (readerDoc && readerDoc !== target.doc) {
-    push(collectDocumentTexts(readerDoc));
+    yield* push(collectDocumentTexts(readerDoc));
   }
-  return results;
 }
 
 function messageForError(err: unknown): string {

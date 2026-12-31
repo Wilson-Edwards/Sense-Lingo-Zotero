@@ -134,6 +134,60 @@ export function buildModelsEndpoint(
   return url.endsWith(path) ? url : `${url}${path}`;
 }
 
+/** Length of the random part of a session id, in bytes. */
+const SESSION_ID_BYTES = 16;
+
+/** Random bytes from the strongest source this scope exposes. */
+function randomBytes(count: number): Uint8Array {
+  const bytes = new Uint8Array(count);
+  const cryptoApi = (
+    globalThis as unknown as {
+      crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array };
+    }
+  ).crypto;
+  if (typeof cryptoApi?.getRandomValues === "function") {
+    try {
+      cryptoApi.getRandomValues(bytes);
+      return bytes;
+    } catch {
+      // A `crypto` borrowed from another realm can refuse the call; the
+      // fallback below still produces an id the gateway accepts.
+    }
+  }
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytes;
+}
+
+/**
+ * A fresh id for one conversation.
+ *
+ * Command Code requires one stable `CommandCode-Session-Id` per conversation
+ * (printable ASCII, at most 256 characters) and a new value for the next one;
+ * every translation here is its own one-request conversation, so the id is
+ * minted per request. A UUID v4 is 36 characters of hex and hyphens, which is
+ * well inside that limit.
+ *
+ * `crypto.randomUUID` is not guaranteed to exist in the plugin sandbox (which
+ * has neither `AbortController` nor, on some builds, a readable `Response`
+ * body), so the UUID is assembled here from whichever random source is left.
+ */
+export function createSessionId(): string {
+  const bytes = randomBytes(SESSION_ID_BYTES);
+  // Version 4 and the RFC 4122 variant, so the value looks like a normal UUID.
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return [
+    hex.slice(0, 4).join(""),
+    hex.slice(4, 6).join(""),
+    hex.slice(6, 8).join(""),
+    hex.slice(8, 10).join(""),
+    hex.slice(10, 16).join(""),
+  ].join("-");
+}
+
 const MODEL_WRAPPER_KEYS = ["data", "models", "items", "results"] as const;
 
 interface ModelEntry {
@@ -883,6 +937,13 @@ export async function chatCompletion(
   };
 
   const hintKey = thinkingHintKey(config);
+  /**
+   * One conversation id per call, reused by the retry below: the gateway wants
+   * one stable value per conversation and a new value for the next one, and a
+   * retry is still the same conversation. Presets with no `sessionIdHeader`
+   * send nothing, so a gateway that would reject an unknown header is safe.
+   */
+  const sessionId = config.sessionIdHeader ? createSessionId() : "";
   // A model that already refused the hint must not be asked again.
   const skipThinking =
     config.disableThinking && !thinkingMandatory.has(hintKey);
@@ -934,6 +995,7 @@ export async function chatCompletion(
       method: "POST",
       headers: {
         ...config.headers,
+        ...(sessionId ? { [config.sessionIdHeader]: sessionId } : {}),
         "Content-Type": "application/json",
         Authorization: `Bearer ${config.apiKey}`,
       },
@@ -1052,6 +1114,9 @@ export interface ListModelsOptions {
  * This is what powers the "fetch models" button in the settings pane: a GET on
  * the preset's `modelsPath` with the same key and extra headers as a chat
  * request. A provider that exposes an open catalogue simply ignores the key.
+ * The session header is left out on purpose: a catalogue is not a conversation,
+ * and Command Code answers `/models` without a session id (verified against the
+ * live endpoint, which serves the list even with an invalid key).
  *
  * ClinePass answers on the shared `/models` and never lists its subscription
  * aliases there, so the result is narrowed to `modelPrefix` and completed from

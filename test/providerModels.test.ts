@@ -9,6 +9,7 @@ import {
 } from "../src/modules/llm/client";
 import {
   CLINE_PASS_MODELS,
+  COMMAND_CODE_SESSION_HEADER,
   PROVIDERS,
   canDisableThinking,
   modelChoices,
@@ -104,6 +105,81 @@ describe("commandcode preset", () => {
 
   it("normalizes the provider id", () => {
     expect(normalizeProviderId("commandcode")).toBe("commandcode");
+  });
+
+  it("declares the session header the gateway requires", () => {
+    const resolved = resolveProviderConfig({ provider: "commandcode" });
+    // Without it the gateway answers `400 session_id_required`.
+    expect(resolved.sessionIdHeader).toBe(COMMAND_CODE_SESSION_HEADER);
+    expect(resolved.headers).toEqual({});
+  });
+
+  it("sends a conversation id with a chat completion", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ choices: [{ message: { content: "译文" } }] }),
+    );
+    await chatCompletion({
+      messages: [{ role: "user", content: "hello" }],
+      config: {
+        ...resolveProviderConfig({ provider: "commandcode", apiKey: "k" }),
+        stream: false,
+      },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    const sessionId = (init.headers as Record<string, string>)[
+      COMMAND_CODE_SESSION_HEADER
+    ];
+    // Printable ASCII, at most 256 characters.
+    expect(sessionId).toMatch(/^[\x20-\x7e]{1,256}$/);
+  });
+
+  it("keeps the header when a custom URL points at the gateway", () => {
+    const base = {
+      provider: "custom",
+      apiKey: "k",
+      model: "deepseek/deepseek-v4-flash-fast",
+    };
+    // Reaching Command Code through the Custom preset must not lose the id.
+    for (const baseURL of [
+      "https://api.commandcode.ai/provider/v1",
+      "https://api.commandcode.ai",
+      "api.commandcode.ai/provider/v1",
+    ]) {
+      expect(resolveProviderConfig({ ...base, baseURL }).sessionIdHeader).toBe(
+        COMMAND_CODE_SESSION_HEADER,
+      );
+    }
+    // Any other host stays silent, and a look-alike host is not the gateway.
+    for (const baseURL of [
+      "https://api.example.com/v1",
+      "https://api.commandcode.ai.evil.com/v1",
+      "https://evil.com/api.commandcode.ai",
+    ]) {
+      expect(resolveProviderConfig({ ...base, baseURL }).sessionIdHeader).toBe(
+        "",
+      );
+    }
+  });
+
+  it("leaves the model list out of the session requirement", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ object: "list", data: [{ id: "deepseek/deepseek-v4" }] }),
+    );
+    await fetchModelIds({
+      config: resolveProviderConfig({ provider: "commandcode", apiKey: "k" }),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(
+      (init.headers as Record<string, string>)[COMMAND_CODE_SESSION_HEADER],
+    ).toBeUndefined();
   });
 
   it("fetches the catalogue and drops /messages-only models", async () => {
