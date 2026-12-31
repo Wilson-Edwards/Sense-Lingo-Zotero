@@ -1,9 +1,16 @@
 // @ts-check Let TS check this config file
 
 import zotero from "@zotero-plugin/eslint-config";
+import globals from "globals";
 
 export default zotero({
   overrides: [
+    {
+      files: ["scripts/**/*.mjs"],
+      languageOptions: {
+        globals: globals.node,
+      },
+    },
     {
       files: ["**/*.ts"],
       rules: {

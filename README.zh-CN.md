@@ -356,6 +356,7 @@ npm install
 | -------------------- | ---------------------------------------------------- |
 | `npm start`          | 启动开发实例（先按 `.env.example` 配置 Zotero 路径） |
 | `npm run build`      | 打包 + 类型检查，产出 `sense-lingo.xpi`              |
+| `npm run reinstall`  | 构建并自动重装到默认 Zotero profile，然后重启 Zotero |
 | `npm test`           | Vitest 单元测试（27 个文件 / 372 个用例）            |
 | `npm run typecheck`  | `tsc --noEmit`                                       |
 | `npm run lint:check` | Prettier + ESLint                                    |

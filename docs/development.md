@@ -20,6 +20,7 @@ npm install
 | --------------------- | ------------------------------------------------------------ |
 | `npm start`           | 启动开发实例（`zotero-plugin serve`），代码变更后热重载      |
 | `npm run build`       | 打包 + 类型检查，产出 `.scaffold/build/sense-lingo.xpi`      |
+| `npm run reinstall`   | 构建、备份并重装到默认 Zotero profile，然后自动重启 Zotero   |
 | `npm run typecheck`   | `tsc --noEmit`                                               |
 | `npm run lint:check`  | Prettier 格式检查 + ESLint                                   |
 | `npm run lint:fix`    | 自动格式化并修复 lint 问题                                   |
@@ -27,6 +28,26 @@ npm install
 | `npm run test:watch`  | Vitest watch 模式                                            |
 | `npm run test:zotero` | 在真实 Zotero 中跑集成测试（需要 `.env` 里配置 Zotero 路径） |
 | `npm run release`     | 用 scaffold 发布 Release（需要 GitHub 凭据，见下）           |
+
+### 一键重装到本机 Zotero
+
+如果日常使用主 profile，而不是 `npm start` 的开发实例，可以运行：
+
+```bash
+npm run reinstall
+```
+
+脚本会依次完成：
+
+1. 构建最新 XPI；
+2. 退出 Zotero；
+3. 将当前插件与 Zotero 注册信息备份到 `.scaffold/reinstall-backup/`；
+4. 移除旧版本并安装最新 XPI；
+5. 重启 Zotero，等待插件完成 `startup finished`。
+
+需要只替换文件而不启动 Zotero 时，可使用 `npm run reinstall -- --no-launch`；
+已有构建产物时可加 `--no-build` 跳过构建。非默认 profile 可通过
+`--profile <path>` 指定。
 
 ### `npm start` 的 `.env`
 
